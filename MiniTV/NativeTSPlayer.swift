@@ -348,6 +348,8 @@ final class NativeTSPlayer {
         case failed(Error)
     }
 
+    private static let audioWaitTimeout: TimeInterval = 2
+
     private let picture = AVSampleBufferDisplayLayer()
     private let audio = AVSampleBufferAudioRenderer()
     private let synchronizer = AVSampleBufferRenderSynchronizer()
@@ -356,6 +358,7 @@ final class NativeTSPlayer {
     private lazy var audioQueue = RendererQueue(audio)
     private var input: LiveStreamInput?
     private var hasVideo = true
+    private var hasAudio = false
     private var hasAudioRenderer = false
     private var needsKeyFrame = true
     private var startTime = CMTime.invalid
@@ -364,6 +367,7 @@ final class NativeTSPlayer {
     private var lastAudioTimestamp = CMTime.invalid
     private var videoUntil = CMTime.invalid
     private var audioUntil = CMTime.invalid
+    private var audioWaitDeadline: TimeInterval = 0
     private var startedClock = false
     private var reportedPlaying = false
     private var lastReportAt = 0.0
@@ -430,14 +434,17 @@ final class NativeTSPlayer {
         case .asset(let url): onEvent(.asset(url))
         case .finished(let error):
             if let error { onEvent(.failed(error)) }
-            else if bufferedUntil.isNumeric {
-                endAt = audioUntil.isNumeric ? max(bufferedUntil, audioUntil) : bufferedUntil
-                updateClock()
-            }
-            else { onEvent(.failed(LiveStreamError.unsupportedStream)) }
+            else if let end = [videoUntil, audioUntil].filter(\.isNumeric).max() {
+                endAt = end
+                updateClock(at: ProcessInfo.processInfo.systemUptime)
+            } else { onEvent(.failed(LiveStreamError.unsupportedStream)) }
         case .tracks(let hasVideo, let hasAudio):
             if self.hasVideo != hasVideo { resetClock() }
             self.hasVideo = hasVideo
+            if hasAudio && !self.hasAudio && startTime.isNumeric {
+                audioWaitDeadline = ProcessInfo.processInfo.systemUptime + Self.audioWaitTimeout
+            }
+            self.hasAudio = hasAudio
             if hasAudio && !hasAudioRenderer {
                 synchronizer.addRenderer(audio)
                 hasAudioRenderer = true
@@ -452,7 +459,13 @@ final class NativeTSPlayer {
         }
     }
 
-    private var bufferedUntil: CMTime { hasVideo ? videoUntil : audioUntil }
+    private func playableUntil(at now: TimeInterval) -> CMTime {
+        let primary = hasVideo ? videoUntil : audioUntil
+        // Live MPEG-TS can deliver audio later than video with the same PTS.
+        guard hasVideo && hasAudio && !audioFailed && endAt == nil && now < audioWaitDeadline else { return primary }
+        guard primary.isNumeric && audioUntil.isNumeric else { return .invalid }
+        return min(primary, audioUntil)
+    }
 
     private func enqueue(_ sample: CMSampleBuffer, isVideo: Bool, keyFrame: Bool, formatChanged: Bool,
                          slot: SampleDelivery.Slot) {
@@ -474,8 +487,10 @@ final class NativeTSPlayer {
         let duration = sample.duration
         let end = pts + (duration.isNumeric && duration > .zero ? duration : CMTime(value: 1, timescale: 25))
         if !isVideo && hasVideo && startTime.isNumeric && end <= startTime { return }
+        let now = ProcessInfo.processInfo.systemUptime
         if !startTime.isNumeric {
             startTime = pts
+            audioWaitDeadline = now + Self.audioWaitTimeout
             resumeTime = pts
             synchronizer.setRate(0, time: pts)
         }
@@ -493,17 +508,19 @@ final class NativeTSPlayer {
             videoQueue.enqueue(sample, slot: slot)
         } else {
             lastAudioTimestamp = timestamp
+            audioWaitDeadline = now + Self.audioWaitTimeout
             if !audioUntil.isNumeric || end > audioUntil { audioUntil = end }
             audioQueue.enqueue(sample, slot: slot)
         }
-        lastSampleAt = ProcessInfo.processInfo.systemUptime
-        if resumeTime != nil { updateClock() }
+        lastSampleAt = now
+        if resumeTime != nil { updateClock(at: now) }
     }
 
-    private func updateClock() {
-        guard bufferedUntil.isNumeric else { return }
+    private func updateClock(at now: TimeInterval) {
+        guard startTime.isNumeric else { return }
         let time = resumeTime ?? synchronizer.currentTime()
-        let lead = CMTimeGetSeconds(bufferedUntil - time)
+        let end = playableUntil(at: now)
+        let lead = end.isNumeric ? CMTimeGetSeconds(end - time) : 0
         if resumeTime != nil {
             let minimumBuffer = startedClock ? 0.8 : 0.5
             if lead >= minimumBuffer || endAt != nil {
@@ -552,6 +569,7 @@ final class NativeTSPlayer {
     }
 
     private func checkRenderers() {
+        let now = ProcessInfo.processInfo.systemUptime
         if picture.status == .failed {
             onEvent(.failed(picture.error ?? LiveStreamError.unsupportedStream))
             return
@@ -564,16 +582,15 @@ final class NativeTSPlayer {
             onEvent(.failed(LiveStreamError.closed))
             return
         }
-        if let lastSampleAt, ProcessInfo.processInfo.systemUptime - lastSampleAt > 12 {
+        if let lastSampleAt, now - lastSampleAt > 12 {
             onEvent(.failed(LiveStreamError.timeout))
             return
         }
-        updateClock()
+        updateClock(at: now)
         let displaying: Bool
         if !hasVideo { displaying = startedClock && audio.status == .rendering }
         else if #available(iOS 17.4, *) { displaying = startTime.isNumeric && picture.isReadyForDisplay }
         else { displaying = startedClock && startTime.isNumeric && picture.status == .rendering }
-        let now = ProcessInfo.processInfo.systemUptime
         if now - windowStartedAt >= 1 {
             let duration = now - windowStartedAt
             measuredFPS = Double(videoSamples) / duration
@@ -585,8 +602,9 @@ final class NativeTSPlayer {
         if (reportedPlaying || displaying) && now - lastReportAt >= 1 {
             reportedPlaying = true
             lastReportAt = now
-            onEvent(.playing(videoSize, videoCodec, audioCodec, measuredFPS, measuredBitrate,
-                             max(0, CMTimeGetSeconds(bufferedUntil - synchronizer.currentTime()))))
+            let end = playableUntil(at: now)
+            let buffer = end.isNumeric ? max(0, CMTimeGetSeconds(end - synchronizer.currentTime())) : 0
+            onEvent(.playing(videoSize, videoCodec, audioCodec, measuredFPS, measuredBitrate, buffer))
         }
     }
 }

@@ -17,9 +17,24 @@ jobs:
 
       - name: Build unsigned iOS app
         run: |
+          # Run 8 used version 1.0.0 (build 1). Each new run advances both versions.
+          version_offset=$((GITHUB_RUN_NUMBER - 8))
+          version_number=$((100 + version_offset))
+          major=$((version_number / 100))
+          minor=$((version_number / 10 % 10))
+          patch=$((version_number % 10))
+          app_version="$major.$minor.$patch"
+          build_number=$((1 + version_offset))
+
           xcodebuild -project MiniTV.xcodeproj -scheme MiniTV \
             -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/MiniTVBuild" CODE_SIGNING_ALLOWED=NO build
+            -derivedDataPath "$RUNNER_TEMP/MiniTVBuild" CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$app_version" CURRENT_PROJECT_VERSION="$build_number" build
+
+          info_plist="$RUNNER_TEMP/MiniTVBuild/Build/Products/Release-iphoneos/MiniTV.app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info_plist")" = "$app_version"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info_plist")" = "$build_number"
+          printf 'MiniTV %s (build %s)\n' "$app_version" "$build_number"
 
       - name: Package IPA
         run: |

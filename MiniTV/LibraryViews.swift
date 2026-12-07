@@ -548,7 +548,8 @@ struct SettingsScreen: View {
             Text(value)
                 .font(.system(size: 13, design: landscape ? .default : .monospaced))
                 .foregroundStyle(valueColor)
-                .lineLimit(1)
+                .multilineTextAlignment(.trailing)
+                .lineLimit(2)
                 .frame(maxWidth: landscape ? 150 : 100, alignment: .trailing)
         }
     }
@@ -574,8 +575,8 @@ struct SettingsScreen: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .layoutPriority(1)
             HStack(spacing: 8, content: accessory)
+                .layoutPriority(1)
         }
         .padding(.horizontal, landscape ? 16 : 14)
         .padding(.vertical, landscape ? 6 : 12)

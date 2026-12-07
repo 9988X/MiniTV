@@ -47,6 +47,9 @@ final class LiveLibrary: ObservableObject {
     @Published private(set) var loadError: String?
     @Published private(set) var editingSources = false
     @Published private(set) var guideAddress: String
+    @Published private(set) var themeColor: String
+    @Published private(set) var userAgent: String
+    @Published private(set) var referer: String
     @Published var preferGuideName: Bool {
         didSet { defaults.set(preferGuideName, forKey: "preferGuideName") }
     }
@@ -63,6 +66,9 @@ final class LiveLibrary: ObservableObject {
         let savedHistory = defaults.stringArray(forKey: "history") ?? []
         history = savedHistory.compactMap { URL(string: $0) }
         guideAddress = defaults.string(forKey: "guideAddress") ?? ""
+        themeColor = defaults.string(forKey: "themeColor") ?? "default"
+        userAgent = defaults.string(forKey: "userAgent") ?? "MiniTV/1.0 (iOS)"
+        referer = defaults.string(forKey: "referer") ?? ""
         preferGuideName = defaults.bool(forKey: "preferGuideName")
     }
 
@@ -99,7 +105,7 @@ final class LiveLibrary: ObservableObject {
         editingSources = true
         defer { editingSources = false }
 
-        let playlist = try await Playlist.load(from: url)
+        let playlist = try await Playlist.load(from: url, headers: streamHeaders)
         let existing = source ?? sources.first { $0.address == url }
         let enteredName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let suggestedName = url.deletingPathExtension().lastPathComponent
@@ -136,8 +142,9 @@ final class LiveLibrary: ObservableObject {
         guard let source else { channel = nil; return }
         let lastURL = defaults.string(forKey: "channel.\(source.id.uuidString)")
         let channels = source.playlist.channels
+        let recent = history.compactMap { url in channels.first { $0.url == url } }.first
         let previous = channels.first { $0.url.absoluteString == lastURL }
-        if let selected = previous ?? channels.first { tune(selected) }
+        if let selected = recent ?? previous ?? channels.first { tune(selected) }
     }
 
     func tune(_ channel: Channel) {
@@ -161,6 +168,32 @@ final class LiveLibrary: ObservableObject {
         defaults.set(favorites.map(\.absoluteString), forKey: "favorites")
     }
 
+    var streamHeaders: [String: String] {
+        var headers = ["User-Agent": userAgent]
+        if !referer.isEmpty { headers["Referer"] = referer }
+        return headers
+    }
+
+    func setNetworkSettings(userAgent value: String, referer address: String) throws {
+        let cleanedAgent = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedReferer = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedAgent.isEmpty, cleanedAgent.utf8.count <= 512,
+              !cleanedAgent.contains("\r"), !cleanedAgent.contains("\n"),
+              cleanedReferer.isEmpty || httpAddress(cleanedReferer) != nil else {
+            throw IPTVError.invalidHeaders
+        }
+        userAgent = cleanedAgent
+        referer = cleanedReferer
+        defaults.set(cleanedAgent, forKey: "userAgent")
+        defaults.set(cleanedReferer, forKey: "referer")
+        refreshGuide()
+    }
+
+    func setThemeColor(_ value: String) {
+        themeColor = PlayerTheme(rawValue: value) == nil ? "default" : value
+        defaults.set(themeColor, forKey: "themeColor")
+    }
+
     func setGuideAddress(_ value: String) throws {
         let address = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard address.isEmpty || httpAddress(address) != nil else { throw IPTVError.invalidAddress }
@@ -175,7 +208,7 @@ final class LiveLibrary: ObservableObject {
         while !Task.isCancelled && guideRequest == request {
             failedGuide = nil
             do {
-                let schedule = try await ProgrammeGuide.load(from: request.url)
+                let schedule = try await ProgrammeGuide.load(from: request.url, headers: streamHeaders)
                 guard !Task.isCancelled, guideRequest == request else { return }
                 loadedGuide = (request.url, schedule)
             } catch {

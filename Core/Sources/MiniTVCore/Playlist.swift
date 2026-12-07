@@ -30,8 +30,8 @@ public struct Playlist: Codable, Sendable {
     public let channels: [Channel]
     public let guideURL: URL?
 
-    public static func load(from url: URL) async throws -> Playlist {
-        let document = try await IPTVDocument.load(from: url, limit: 24 * 1024 * 1024)
+    public static func load(from url: URL, headers: [String: String] = [:]) async throws -> Playlist {
+        let document = try await IPTVDocument.load(from: url, limit: 24 * 1024 * 1024, headers: headers)
         try Task.checkCancellation()
         return try parse(IPTVDocument.text(document.data), sourceURL: document.url)
     }

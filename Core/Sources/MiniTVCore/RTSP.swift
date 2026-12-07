@@ -159,8 +159,14 @@ final class RTSPSession {
     private var cseq = 0
     private var sessionID: String?
     private var auth: String?
+    private let userAgent: String
+    private let referer: String?
 
-    init(input: LiveStreamInput) { self.input = input }
+    init(input: LiveStreamInput, userAgent: String, referer: String?) {
+        self.input = input
+        self.userAgent = userAgent
+        self.referer = referer
+    }
 
     func run(url original: URL) throws {
         var current = original
@@ -253,9 +259,10 @@ final class RTSPSession {
         address?.fragment = nil
         guard let target = address?.url?.absoluteString else { throw LiveStreamError.invalidAddress }
         cseq += 1
-        var request = ["\(method) \(target) RTSP/1.0", "CSeq: \(cseq)", "User-Agent: MiniTV/1.0 (iOS)"]
+        var request = ["\(method) \(target) RTSP/1.0", "CSeq: \(cseq)", "User-Agent: \(userAgent)"]
         if let sessionID, method != "DESCRIBE", method != "SETUP" { request.append("Session: \(sessionID)") }
         if let auth { request.append("Authorization: \(auth)") }
+        if let referer, !referer.isEmpty { request.append("Referer: \(referer)") }
         request += headers
         try socket.write(Data((request.joined(separator: "\r\n") + "\r\n\r\n").utf8))
     }

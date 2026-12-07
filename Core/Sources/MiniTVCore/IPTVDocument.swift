@@ -6,7 +6,7 @@ import FoundationNetworking
 #endif
 
 public enum IPTVError: LocalizedError {
-    case invalidAddress, noChannels, unsupportedText, fileTooLarge, invalidGzip, invalidGuide
+    case invalidAddress, noChannels, unsupportedText, fileTooLarge, invalidGzip, invalidGuide, invalidHeaders
     case unexpectedResponse, httpStatus(Int)
 
     public var errorDescription: String? {
@@ -17,6 +17,7 @@ public enum IPTVError: LocalizedError {
         case .fileTooLarge: return "文件超过大小限制"
         case .invalidGzip: return "无法解压文件"
         case .invalidGuide: return "XMLTV 文件中没有有效的节目单"
+        case .invalidHeaders: return "User-Agent 或 Referer 格式无效"
         case .unexpectedResponse: return "服务器响应格式异常"
         case .httpStatus(let code): return "服务器返回 HTTP \(code)"
         }
@@ -44,7 +45,7 @@ struct IPTVDocument {
         return URLSession(configuration: configuration)
     }()
 
-    static func load(from url: URL, limit: Int) async throws -> IPTVDocument {
+    static func load(from url: URL, limit: Int, headers: [String: String] = [:]) async throws -> IPTVDocument {
         if url.isFileURL {
             #if os(iOS) || os(macOS)
             let scoped = url.startAccessingSecurityScopedResource()
@@ -54,7 +55,9 @@ struct IPTVDocument {
             return IPTVDocument(data: data, url: url)
         }
 
-        let (temporary, response) = try await session.download(from: url)
+        var request = URLRequest(url: url)
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
+        let (temporary, response) = try await session.download(for: request)
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard let http = response as? HTTPURLResponse, let finalURL = http.url else {
             throw IPTVError.unexpectedResponse

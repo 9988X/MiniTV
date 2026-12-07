@@ -255,7 +255,7 @@ private final class SampleDelivery: @unchecked Sendable {
 @MainActor
 final class NativeTSPlayer {
     enum Event {
-        case playing(CGSize)
+        case playing(CGSize, String, String, Double, Double, Double)
         case audioUnavailable
         case asset(URL)
         case failed(Error)
@@ -272,14 +272,25 @@ final class NativeTSPlayer {
     private var needsClock = true
     private var audioFailed = false
     private var videoSize = CGSize.zero
+    private var videoCodec = "—"
+    private var audioCodec = "—"
+    private var videoSamples = 0
+    private var byteSamples = 0
+    private var windowStartedAt = ProcessInfo.processInfo.systemUptime
+    private var measuredFPS = 0.0
+    private var measuredBitrate = 0.0
     private var lastSampleAt: TimeInterval?
     private var bufferedUntil = CMTime.invalid
     private var endAt: CMTime?
     private var poll: Task<Void, Never>?
     private let onEvent: (Event) -> Void
+    private let userAgent: String
+    private let referer: String?
 
-    init(surface: PlayerSurface, onEvent: @escaping (Event) -> Void) {
+    init(surface: PlayerSurface, userAgent: String, referer: String?, onEvent: @escaping (Event) -> Void) {
         self.onEvent = onEvent
+        self.userAgent = userAgent
+        self.referer = referer
         picture.videoGravity = .resizeAspect
         surface.show(picture)
         synchronizer.delaysRateChangeUntilHasSufficientMediaData = false
@@ -290,7 +301,7 @@ final class NativeTSPlayer {
         let reader = TSSampleReader()
         let delivery = self.delivery
         let consume: @MainActor (NativeTSEvent) -> Void = { [weak self] in self?.consume($0) }
-        let input = LiveStreamInput(url: url) { event in
+        let input = LiveStreamInput(url: url, userAgent: userAgent, referer: referer) { event in
             reader.consume(event) { delivery.send($0, to: consume) }
         }
         self.input = input
@@ -367,10 +378,23 @@ final class NativeTSPlayer {
                 let dimensions = CMVideoFormatDescriptionGetDimensions(format)
                 videoSize = CGSize(width: Int(dimensions.width), height: Int(dimensions.height))
             }
+            videoCodec = Self.codecName(sample.formatDescription)
+            videoSamples += 1
+            byteSamples += max(0, CMSampleBufferGetTotalSampleSize(sample))
             picture.enqueue(sample)
         } else {
             guard hasAudioRenderer, audio.isReadyForMoreMediaData else { return }
             audio.enqueue(sample)
+            if let format = sample.formatDescription, let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee {
+                audioCodec = switch asbd.mFormatID {
+                case kAudioFormatMPEG4AAC: "AAC"
+                case kAudioFormatMPEGLayer1: "MP1"
+                case kAudioFormatMPEGLayer2: "MP2"
+                case kAudioFormatMPEGLayer3: "MP3"
+                case kAudioFormatLinearPCM: "PCM"
+                default: "Audio"
+                }
+            }
         }
         let duration = sample.duration
         let end = pts + (duration.isNumeric && duration > .zero ? duration : CMTime(value: 1, timescale: 20))
@@ -399,6 +423,15 @@ final class NativeTSPlayer {
         else { onEvent(.failed(LiveStreamError.unsupportedStream)) }
     }
 
+    private static func codecName(_ format: CMFormatDescription?) -> String {
+        guard let format else { return "—" }
+        switch CMFormatDescriptionGetMediaSubType(format) {
+        case kCMVideoCodecType_H264: return "H.264"
+        case kCMVideoCodecType_HEVC: return "HEVC"
+        default: return "Video"
+        }
+    }
+
     private func checkRenderers() {
         if picture.status == .failed {
             onEvent(.failed(picture.error ?? LiveStreamError.unsupportedStream))
@@ -419,8 +452,18 @@ final class NativeTSPlayer {
         let displaying: Bool
         if #available(iOS 17.4, *) { displaying = picture.isReadyForDisplay }
         else { displaying = picture.status == .rendering }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - windowStartedAt >= 1 {
+            let duration = now - windowStartedAt
+            measuredFPS = Double(videoSamples) / duration
+            measuredBitrate = Double(byteSamples * 8) / duration
+            videoSamples = 0
+            byteSamples = 0
+            windowStartedAt = now
+        }
         if !needsClock && (hasVideo ? displaying : audio.status == .rendering) {
-            onEvent(.playing(videoSize))
+            onEvent(.playing(videoSize, videoCodec, audioCodec, measuredFPS, measuredBitrate,
+                             max(0, CMTimeGetSeconds(bufferedUntil - synchronizer.currentTime()))))
         }
     }
 }

@@ -17,8 +17,8 @@ public struct ProgrammeGuide: Sendable {
     private let schedules: [String: [Programme]]
     private let channelIDsByName: [String: String]
 
-    public static func load(from url: URL) async throws -> ProgrammeGuide {
-        let document = try await IPTVDocument.load(from: url, limit: 32 * 1024 * 1024)
+    public static func load(from url: URL, headers: [String: String] = [:]) async throws -> ProgrammeGuide {
+        let document = try await IPTVDocument.load(from: url, limit: 32 * 1024 * 1024, headers: headers)
         return try parse(document.data)
     }
 

@@ -17,6 +17,8 @@ public enum LiveStreamEvent {
 public final class LiveStreamInput: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let url: URL
     private let handler: (LiveStreamEvent) -> Void
+    private let userAgent: String
+    private let referer: String?
     private let queue = DispatchQueue(label: "com.minitv.stream-input", qos: .userInitiated)
     private let lock = NSLock()
     private var started = false
@@ -28,9 +30,12 @@ public final class LiveStreamInput: NSObject, URLSessionDataDelegate, @unchecked
     private var isTransportStream = false
     private var routedToAsset = false
 
-    public init(url: URL, handler: @escaping (LiveStreamEvent) -> Void) {
+    public init(url: URL, userAgent: String = "MiniTV/1.0 (iOS)", referer: String? = nil,
+                handler: @escaping (LiveStreamEvent) -> Void) {
         self.url = url
         self.handler = handler
+        self.userAgent = userAgent
+        self.referer = referer
     }
 
     public static func isNativeAsset(_ url: URL) -> Bool {
@@ -49,7 +54,7 @@ public final class LiveStreamInput: NSObject, URLSessionDataDelegate, @unchecked
             do {
                 switch url.scheme?.lowercased() {
                 case "http", "https": startHTTP(); return
-                case "rtsp": try RTSPSession(input: self).run(url: url)
+                case "rtsp": try RTSPSession(input: self, userAgent: userAgent, referer: referer).run(url: url)
                 case "udp", "rtp": try readUDP()
                 default: throw LiveStreamError.invalidAddress
                 }
@@ -112,7 +117,8 @@ public final class LiveStreamInput: NSObject, URLSessionDataDelegate, @unchecked
         self.session = session
         lock.unlock()
         var request = URLRequest(url: url)
-        request.setValue("MiniTV/1.0 (iOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let referer, !referer.isEmpty { request.setValue(referer, forHTTPHeaderField: "Referer") }
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         session.dataTask(with: request).resume()
     }

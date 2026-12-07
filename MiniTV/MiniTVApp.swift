@@ -54,7 +54,6 @@ private struct PlayerScreen: View {
     @State private var panel: Panel?
     @State private var controlsVisible = false
     @State private var controlsRevision = 0
-    @State private var queuedChannel: Channel?
 
     init() {
         let library = LiveLibrary()
@@ -128,8 +127,8 @@ private struct PlayerScreen: View {
             .animation(.easeInOut(duration: 0.18), value: panel)
             .animation(landscape ? nil : .easeInOut(duration: 0.18), value: controlsVisible)
             .onChange(of: library.channel?.playbackURL) { url in
+                controlsVisible = false
                 if scenePhase != .background { player.select(url) }
-                if landscape { showControls() }
             }
             .onChange(of: player.status) { status in
                 if landscape, case .failed = status { showControls() }
@@ -138,13 +137,6 @@ private struct PlayerScreen: View {
                 guard controlsVisible, panel == nil else { return }
                 do { try await Task.sleep(for: .seconds(landscape ? 6 : 5)) } catch { return }
                 if !Task.isCancelled { controlsVisible = false }
-            }
-            .task(id: queuedChannel?.id) {
-                guard let target = queuedChannel else { return }
-                do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
-                guard !Task.isCancelled else { return }
-                queuedChannel = nil
-                if library.channels.contains(target) { library.tune(target) }
             }
         }
         .task {
@@ -156,7 +148,6 @@ private struct PlayerScreen: View {
                 await library.loadGuide(request)
             }
         }
-        .onChange(of: library.activeSourceID) { _ in queuedChannel = nil }
         .onChange(of: library.streamHeaders) { headers in
             player.updateRequestHeaders(headers)
             if scenePhase != .background {
@@ -165,7 +156,6 @@ private struct PlayerScreen: View {
         }
         .onChange(of: scenePhase) { phase in
             if phase == .background {
-                queuedChannel = nil
                 player.select(nil)
             }
             if phase == .active {
@@ -254,7 +244,7 @@ private struct PlayerScreen: View {
                     guard panel == nil || panel == .information else { return }
                     togglePanel(.information)
                 },
-                onSwipe: { step($0, landscape: landscape) }
+                onSwipe: step
             )
             .frame(width: gestureArea.width, height: gestureArea.height)
             .position(x: gestureArea.midX, y: gestureArea.midY)
@@ -262,32 +252,28 @@ private struct PlayerScreen: View {
             .accessibilityLabel(controlsVisible ? "隐藏播放控制" : "显示播放控制")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { tapPlayer() }
-            .accessibilityAction(named: Text("上一频道")) { step(-1, landscape: landscape) }
-            .accessibilityAction(named: Text("下一频道")) { step(1, landscape: landscape) }
+            .accessibilityAction(named: Text("上一频道")) { step(-1) }
+            .accessibilityAction(named: Text("下一频道")) { step(1) }
             .accessibilityHidden(panel != nil)
 
-            playbackStatus(landscape: landscape)
+            playbackStatus
                 .frame(width: video.width, height: video.height)
                 .position(x: video.midX, y: video.midY)
         }
     }
 
     @ViewBuilder
-    private func playbackStatus(landscape: Bool) -> some View {
+    private var playbackStatus: some View {
         switch player.status {
         case .connecting:
-            ProgressView("正在连接直播…")
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
-                .background(.black.opacity(0.79), in: RoundedRectangle(cornerRadius: 11))
-                .allowsHitTesting(false)
+            PlaybackLoadingIndicator(ringColor: theme.accent)
         case .failed(let message):
             VStack(spacing: 10) {
                 Text(message)
                     .font(.system(size: 13))
                     .multilineTextAlignment(.center)
                     .lineLimit(5)
-                Button { retry(landscape: landscape) } label: {
+                Button(action: retry) {
                     Label("重试当前频道", systemImage: "arrow.clockwise")
                         .font(.system(size: 13, weight: .semibold))
                 }
@@ -465,7 +451,7 @@ private struct PlayerScreen: View {
     private func playerPanel(_ panel: Panel, landscape: Bool) -> some View {
         switch panel {
         case .channels:
-            ChannelScreen(library: library, select: { tune($0, landscape: landscape) },
+            ChannelScreen(library: library, select: tune,
                           isPresented: panelBinding(.channels), landscape: landscape)
         case .settings:
             SettingsScreen(library: library, isPresented: panelBinding(.settings), landscape: landscape)
@@ -520,42 +506,39 @@ private struct PlayerScreen: View {
     }
 
     private func togglePanel(_ target: Panel) {
-        if target == .channels || target == .settings { queuedChannel = nil }
         controlsVisible = false
         panel = panel == target ? nil : target
     }
 
     private func showControls() {
+        guard panel == nil else { return }
         controlsVisible = true
         controlsRevision += 1
     }
 
-    private func step(_ offset: Int, landscape: Bool) {
+    private func step(_ offset: Int) {
         guard panel == nil else { return }
         let channels = library.channels
         guard !channels.isEmpty else {
             panel = .settings
             return
         }
-        let starting = queuedChannel ?? library.channel
-        let index = starting.flatMap { current in channels.firstIndex { $0.id == current.id } } ?? 0
+        let index = library.channel.flatMap { current in channels.firstIndex { $0.id == current.id } } ?? 0
         let next = (index + offset + channels.count) % channels.count
-        queuedChannel = channels[next]
-        if landscape { showControls() } else { controlsVisible = false }
+        library.tune(channels[next])
+        controlsVisible = false
     }
 
-    private func tune(_ channel: Channel, landscape: Bool) {
+    private func tune(_ channel: Channel) {
         let retryCurrent = library.channel?.id == channel.id
-        queuedChannel = nil
         library.tune(channel)
-        if retryCurrent { retry(landscape: landscape) }
-        if landscape { showControls() }
+        if retryCurrent { retry() }
     }
 
-    private func retry(landscape: Bool) {
+    private func retry() {
         guard scenePhase != .background else { return }
+        controlsVisible = false
         player.updateRequestHeaders(library.streamHeaders)
         player.select(library.channel?.playbackURL, retry: true)
-        if landscape { showControls() }
     }
 }

@@ -35,6 +35,58 @@ enum LandscapePalette {
     }
 }
 
+struct PlaybackLoadingIndicator: View {
+    let ringColor: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var startedAt = Date.now
+
+    var body: some View {
+        ZStack {
+            TimelineView(.animation(paused: reduceMotion)) { timeline in
+                let elapsed = max(0, timeline.date.timeIntervalSince(startedAt))
+                // The Android Material ring changes length every 1333 ms and rotates twice per 4444 ms.
+                let phase = (elapsed / 1.333).truncatingRemainder(dividingBy: 1)
+                let tail = reduceMotion ? 0 : 0.75 * trimProgress(phase * 2 - 1)
+                let head = reduceMotion ? 0.75 : 0.75 * trimProgress(phase * 2)
+                let rotation = reduceMotion ? -90 : -90 + phase * 90 + elapsed * 720 / 4.444
+                Circle()
+                    .trim(from: CGFloat(tail), to: CGFloat(head))
+                    .stroke(ringColor, style: StrokeStyle(lineWidth: 3, lineCap: .square))
+                    .frame(width: 27, height: 27)
+                    .rotationEffect(.degrees(rotation))
+            }
+            Path { triangle in
+                // The MiniTV launcher foreground has a 108-point viewport scaled here to 36.
+                triangle.move(to: CGPoint(x: 43.0 / 3, y: 35.5 / 3))
+                triangle.addLine(to: CGPoint(x: 43.0 / 3, y: 72.5 / 3))
+                triangle.addLine(to: CGPoint(x: 25, y: 18))
+                triangle.closeSubpath()
+            }
+            .fill(PlayerTheme.default.accent)
+        }
+        .frame(width: 36, height: 36)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("加载中")
+        .allowsHitTesting(false)
+    }
+
+    // Invert the Material timing curve with control points (0.4, 0) and (0.2, 1).
+    private func trimProgress(_ fraction: Double) -> Double {
+        if fraction <= 0 { return 0 }
+        if fraction >= 1 { return 1 }
+        var lower = 0.0
+        var upper = 1.0
+        for _ in 0..<12 {
+            let t = (lower + upper) / 2
+            let inverse = 1 - t
+            let x = 1.2 * inverse * inverse * t + 0.6 * inverse * t * t + t * t * t
+            if x < fraction { lower = t } else { upper = t }
+        }
+        let t = (lower + upper) / 2
+        return t * t * (3 - 2 * t)
+    }
+}
+
 struct ChannelLogoView: View {
     let channel: Channel
     let width: CGFloat

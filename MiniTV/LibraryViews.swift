@@ -141,7 +141,6 @@ struct ChannelScreen: View {
         let favorite = library.favorites.contains(channel.url)
         return Button {
             select(channel)
-            isPresented = false
         } label: {
             Group {
                 if landscape {
@@ -693,7 +692,7 @@ struct SettingsScreen: View {
                 .padding(.top, 6)
                 .padding(.bottom, 8)
         }
-        .background(PortraitPalette.page.opacity(0.4).ignoresSafeArea())
+        .background(PortraitPalette.page.ignoresSafeArea())
         .accessibilityAction(.escape) { isPresented = false }
     }
 

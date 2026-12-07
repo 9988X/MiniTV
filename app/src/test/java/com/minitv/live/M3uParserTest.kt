@@ -1,0 +1,187 @@
+package com.minitv.live
+
+import com.minitv.live.data.M3uParser
+import com.minitv.live.data.Net
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.charset.Charset
+
+/**
+ * 解析器是整条链路的第一环，也是最容易在真实源上翻车的一环
+ * （GBK 乱码、引号里的逗号、#genre# 分组、多线路）。这里把这些都钉住。
+ */
+class M3uParserTest {
+
+    @Test
+    fun `标准 m3u 带属性`() {
+        val text = """
+            #EXTM3U x-tvg-url="http://epg.example/e.xml"
+            #EXTINF:-1 tvg-id="cctv1" tvg-logo="http://l/1.png" group-title="央视",CCTV-1 综合
+            http://a.example/1.m3u8
+            #EXTINF:-1 tvg-id="cctv2" group-title="央视",CCTV-2 财经
+            http://a.example/2.m3u8
+        """.trimIndent()
+
+        val r = M3uParser.parse(text)
+        assertEquals(2, r.channels.size)
+        assertEquals("http://epg.example/e.xml", r.tvgUrl)
+
+        val c1 = r.channels[0]
+        assertEquals("CCTV-1 综合", c1.name)
+        assertEquals("央视", c1.group)
+        assertEquals("cctv1", c1.tvgId)
+        assertEquals("http://l/1.png", c1.logo)
+        assertEquals("http://a.example/1.m3u8", c1.url)
+        assertEquals(1, c1.num)
+        assertTrue(r.groups.contains("央视"))
+    }
+
+    @Test
+    fun `引号里的逗号不当作标题分隔`() {
+        val text = """
+            #EXTM3U
+            #EXTINF:-1 group-title="A,B",频道, 带逗号的名字
+            http://a/1.ts
+        """.trimIndent()
+        val c = M3uParser.parse(text).channels[0]
+        assertEquals("A,B", c.group)
+        assertEquals("频道, 带逗号的名字", c.name)
+    }
+
+    @Test
+    fun `txt 的 genre 分组`() {
+        val text = """
+            央视,#genre#
+            CCTV-1,http://a/1
+            CCTV-2,http://a/2
+            卫视,#genre#
+            湖南卫视,http://b/1
+        """.trimIndent()
+        val r = M3uParser.parse(text)
+        assertEquals(3, r.channels.size)
+        assertEquals("央视", r.channels[0].group)
+        assertEquals("卫视", r.channels[2].group)
+        assertEquals("CCTV-1", r.channels[0].name)
+        assertEquals("http://b/1", r.channels[2].url)
+    }
+
+    @Test
+    fun `多线路按井号拆分`() {
+        val text = """
+            央视,#genre#
+            CCTV-1,http://a/1#http://a/1b#http://a/1c
+        """.trimIndent()
+        val r = M3uParser.parse(text)
+        assertEquals(3, r.channels.size)
+        assertEquals("CCTV-1", r.channels[0].name)
+        assertEquals("CCTV-1·线路2", r.channels[1].name)
+        assertEquals("http://a/1b", r.channels[1].url)
+    }
+
+    @Test
+    fun `EXTGRP 覆盖分组`() {
+        val text = """
+            #EXTM3U
+            #EXTINF:-1,CCTV-5 体育
+            #EXTGRP:体育
+            http://a/5.ts
+        """.trimIndent()
+        val c = M3uParser.parse(text).channels[0]
+        assertEquals("体育", c.group)
+    }
+
+    @Test
+    fun `裸 URL 用路径末段作名字`() {
+        val text = "http://a.example/live/cctv1.m3u8\n"
+        val c = M3uParser.parse(text).channels[0]
+        assertEquals("cctv1.m3u8", c.name)
+    }
+
+    @Test
+    fun `跳过 EXTVLCOPT 与 HLS 标签`() {
+        val text = """
+            #EXTM3U
+            #EXTINF:-1,频道A
+            #EXTVLCOPT:http-user-agent=Mozilla
+            #EXTVLCOPT:network-caching=1000
+            http://a/1
+        """.trimIndent()
+        val r = M3uParser.parse(text)
+        assertEquals(1, r.channels.size)
+        assertEquals("http://a/1", r.channels[0].url)
+    }
+
+    @Test
+    fun `忽略非播放行`() {
+        val text = """
+            #EXTM3U
+            #EXTINF:-1,坏行
+            这不是地址
+            #EXTINF:-1,好行
+            rtsp://1.2.3.4/live
+        """.trimIndent()
+        val r = M3uParser.parse(text)
+        assertEquals(1, r.channels.size)
+        assertEquals("好行", r.channels[0].name)
+    }
+
+    @Test
+    fun `组播地址被保留`() {
+        val text = "组播,#genre#\nCCTV-1 udp,udp://239.1.1.1:8000?rtp=1\n"
+        val c = M3uParser.parse(text).channels[0]
+        assertEquals("udp://239.1.1.1:8000?rtp=1", c.url)
+    }
+
+    @Test
+    fun `二万行列表解析保持线性`() {
+        val sb = StringBuilder(2 * 1024 * 1024)
+        sb.append("#EXTM3U\n")
+        for (i in 1..20000) {
+            sb.append("#EXTINF:-1 tvg-id=\"ch$i\" group-title=\"分组${i % 30}\",频道 $i\n")
+            sb.append("http://cdn.example.com/live/channel_$i/index.m3u8\n")
+        }
+        val text = sb.toString()
+
+        // 预热，排除 JIT
+        M3uParser.parse(text)
+
+        val t0 = System.nanoTime()
+        val r = M3uParser.parse(text)
+        val ms = (System.nanoTime() - t0) / 1_000_000
+
+        assertEquals(20000, r.channels.size)
+        assertEquals(31, r.groups.size) // 全部频道 + 30 个分组
+        println("解析 20000 个频道耗时 ${ms}ms")
+        assertTrue("解析太慢：${ms}ms", ms < 400)
+    }
+
+    @Test
+    fun `同 url 的 id 稳定`() {
+        val a = M3uParser.stableId("http://a/1.m3u8")
+        val b = M3uParser.stableId("http://a/1.m3u8")
+        val c = M3uParser.stableId("http://a/2.m3u8")
+        assertEquals(a, b)
+        assertTrue(a != c)
+        assertTrue(a > 0)
+    }
+
+    @Test
+    fun `GBK 列表不乱码`() {
+        val gbk = "央视,#genre#\nCCTV-1 综合,http://a/1\n".toByteArray(Charset.forName("GBK"))
+        val text = Net.decode(gbk, null)
+        assertNotNull(text)
+        assertTrue("GBK 解码失败：$text", text.contains("综合"))
+        val r = M3uParser.parse(text)
+        assertEquals(1, r.channels.size)
+    }
+
+    @Test
+    fun `UTF8 BOM 被剥掉`() {
+        val bytes = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) +
+            "#EXTM3U\n#EXTINF:-1,A\nhttp://a/1\n".toByteArray(Charsets.UTF_8)
+        val text = Net.decode(bytes, null)
+        assertTrue(text.startsWith("#EXTM3U"))
+    }
+}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true">
+        <layer-list>
+            <item android:id="@+id/portraitRailAccent" android:drawable="@color/portrait_blue" />
+            <item android:left="4dp" android:drawable="@color/portrait_rail_active" />
+        </layer-list>
+    </item>
+    <item android:drawable="@android:color/transparent" />
+</selector>

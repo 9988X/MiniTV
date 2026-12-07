@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settingsLayer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/landscape_shade"
+    android:clickable="true"
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <FrameLayout
+        android:id="@+id/landscapeSettingsHeader"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:importantForAccessibility="yes">
+
+        <View
+            android:id="@+id/landscapeSettingsHandle"
+            android:layout_width="32dp"
+            android:layout_height="4dp"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/bg_portrait_handle"
+            android:backgroundTint="#4A4A4A" />
+
+        <TextView
+            style="@style/LandscapeName"
+            android:layout_width="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="10dp"
+            android:text="设置" />
+
+        <TextView
+            android:id="@+id/tvVersion"
+            style="@style/LandscapeLine"
+            android:layout_width="wrap_content"
+            android:layout_gravity="center_vertical|end"
+            android:layout_marginEnd="16dp"
+            android:fontFamily="monospace"
+            android:textColor="@color/landscape_secondary" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp">
+
+        <ScrollView
+            android:layout_width="150dp"
+            android:layout_height="match_parent"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/navBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingTop="8dp" />
+        </ScrollView>
+
+        <ScrollView
+            android:id="@+id/setScroll"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:overScrollMode="never"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/setPane"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+    </LinearLayout>
+</LinearLayout>

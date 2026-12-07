@@ -1,0 +1,12 @@
+# 统一换行：仓库内一律 LF，Windows 批处理保留 CRLF
+* text=auto eol=lf
+*.bat text eol=crlf
+gradlew text eol=lf
+
+# 二进制
+*.apk binary
+*.jar binary
+*.jks binary
+*.png binary
+*.webp binary
+*.zip binary

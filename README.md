@@ -1,0 +1,44 @@
+# MiniTV 直播
+
+MiniTV 是适配 Android TV、手机和平板的 IPTV 客户端，支持 Android 5.0（API 21）及以上。当前版本为 1.4.0，使用 Kotlin、Media3 和系统 MediaCodec，视频仅使用硬件解码。
+
+## 开始使用
+
+1. 在「设置 → 直播 → 导入直播源」填写 M3U、M3U8 或分组 TXT 播放列表地址。同一局域网内的手机也可以扫描电视设置页的二维码，管理直播源。设置页支持切换、刷新和删除已导入的直播源。
+2. **电视遥控器**　播放时按 **OK** 打开频道列表。用 **← / →** 在分组和频道之间切换，用 **↑ / ↓** 选择，按 **OK** 播放。列表内换台时保留列表，重选当前台可重试。按 **菜单 / INFO / 空格** 打开底部 OSD，可收藏频道、查看播放信息或进入设置。
+3. **手机和平板**　轻触画面显示或收起 OSD，上下滑动换台。横屏可双击画面打开频道列表，长按画面打开播放信息。竖屏可通过 OSD 上的按钮进入频道列表、播放信息和设置。
+
+电视固定使用与手机横屏共用的布局，频道列表在左侧，播放信息在右侧。遥控器焦点随方向键移动。手机和平板随系统旋转，切换布局时保留播放画面。
+
+节目单支持 XMLTV（`.xml` / `.xml.gz`）。可在「设置 → 节目」指定地址，留空时使用列表头的 `x-tvg-url` 或 `url-tvg`。开启「优先按频道名称匹配」后，应用会在名称匹配未命中时再按节目单频道 ID 匹配。
+
+## 播放
+
+- 在「设置 → 播放 → 主题色」选择默认、海洋蓝、翡翠绿、薰衣草紫或珊瑚橙。选中后立即生效并自动保存，也可通过扫码配置页修改。
+- 支持 HTTP(S) MPEG-TS、HLS、RTSP 和 UDP/RTP MPEG-TS。运营商 RTSP/TCP MPEG-TS 由 Kotlin 取流，交给 Media3 解封装。
+- 电视播放时按 **↑ / ↓** 换台。连按时从最后一次按键等 320 ms，只连接最终频道。数字键无歧义地命中完整频道号时立即换台，有更长候选时等待 1.2 秒。
+- 普通换台复用播放器并取消旧流。设备允许抓帧时，旧台末帧保留到新台出画或报错。应用退到后台时停止取流。
+- 播放信息显示编码、解码器、分辨率、源帧率、渲染帧率、缓冲和丢帧计数。隔行 H.264 支持 GPU 去隔行，处理失败时恢复普通硬解。4K 播放要求 Android 提供支持该编码、位深和帧率的硬件解码器。
+- WSA 的 Latte 硬解可尝试播放能力表未声明 Profile 或 Level 超出上报范围的未加密 HEVC。显示设备未报告 HLG 支持时，Latte 的 BT.2020 HLG 输出使用 SDR 兼容显示。
+- 对声明 Leanback 的 Android 10 及以上设备，未加密 HEVC 可在通过 Profile、分辨率和已知帧率检查后，尝试播放超出设备上报 Level 的视频。
+
+此前在 MuMu 用 CCTV1 和 CCTV2 测试时，数字换台首帧中位数从 464 ms 降到 117 ms，方向键从 482 ms 降到 439 ms。
+
+在 Intel UHD 770 上，WSA 2407.40000.4.0 的 Latte 解码器硬解了两路 HEVC Main 10、4K 50 fps 原始抓样。MuMu 6.8.14.0 的 Android 15 实例在 Vulkan 和 DirectX 下均可硬解 H.264 4K 25 fps 样片，两路 HEVC 直播均触发硬解能力提示。
+
+## 构建
+
+安装 JDK 17 和 Android SDK 34，通过 `ANDROID_HOME` 或 `local.properties` 的 `sdk.dir` 指定 SDK 路径。
+
+```bash
+./gradlew :app:assembleRelease :app:testDebugUnitTest
+```
+
+在 Windows PowerShell 中运行 `.\gradlew.bat :app:assembleRelease :app:testDebugUnitTest`。
+
+Release APK 位于 `app/build/outputs/apk/release/MiniTV-<versionName>.apk`（例如 `MiniTV-1.4.0.apk`），文件名随 `versionName` 自动更新。正式签名使用本地的 `keystore/minitv.jks`，并通过 `MINITV_STORE_PASS` 和 `MINITV_KEY_PASS` 读取口令。签名别名默认为 `minitv`，可通过 `MINITV_KEY_ALIAS` 设置。缺少密钥时使用 Android 调试证书。设置 `MINITV_RTSP_URL` 可启用真实 RTSP 源联调测试。
+
+## 开发与验收
+
+- [应用源码与测试](app/src)
+- [TCL 电视推送安装工具](tools/tcast-push.py)

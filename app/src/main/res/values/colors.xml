@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    基础色值
+    只用黑 / 白 / 灰三色，红色只给「直播中」，绿色只给「开启 / 正常」。
+    灰阶收敛为四级，全部 ≥ 4.5:1：
+      正文 #E4E8EC · 次要 #A8B0BA · 说明 #98A1AB · 弱化 #7C8591
+-->
+<resources>
+    <color name="bg">#FF0B0C0E</color>
+
+    <!-- 系统控件的强调色 -->
+    <color name="accent">#FFF4F5F7</color>
+
+    <color name="text">#FFE4E8EC</color>
+    <color name="text_dim">#FFA8B0BA</color>
+    <color name="text_faint">#FF7C8591</color>
+
+    <color name="ok">#FF35D07F</color>
+    <color name="warn">#FFFFB340</color>
+</resources>

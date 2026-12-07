@@ -1,0 +1,33 @@
+# 构建产物
+build/
+app/build/
+*.apk
+*.apk.idsig
+*.hprof
+captures/
+/artifacts/
+
+# Gradle
+.gradle/
+gradle-app.setting
+!gradle/wrapper/gradle-wrapper.jar
+
+# 本地环境（含 SDK 路径）
+local.properties
+.kotlin/
+
+# 本地正式签名密钥
+*.jks
+*.keystore
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# 本地代理工作区
+/.workbuddy/
+
+# 临时文件
+*.log
+!docs/*.log

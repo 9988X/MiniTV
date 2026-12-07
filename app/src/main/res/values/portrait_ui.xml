@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="portrait_page">#0D1117</color>
+    <color name="portrait_sheet_bottom">#12161D</color>
+    <color name="portrait_card">#1C222B</color>
+    <color name="portrait_blue">#4DA3FF</color>
+    <color name="portrait_secondary">#8C96A2</color>
+    <color name="portrait_track">#3A414B</color>
+    <color name="portrait_divider">#0DFFFFFF</color>
+    <color name="portrait_row_active">#244DA3FF</color>
+    <color name="portrait_rail_active">#FF182432</color>
+    <dimen name="portrait_info_cell_gap">7dp</dimen>
+
+    <style name="PortraitAction">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:minHeight">44dp</item>
+        <item name="android:background">@drawable/bg_portrait_action</item>
+        <item name="android:focusable">true</item>
+        <item name="android:gravity">center</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingTop">3dp</item>
+        <item name="android:paddingBottom">3dp</item>
+    </style>
+
+    <style name="PortraitActionIcon">
+        <item name="android:layout_width">20dp</item>
+        <item name="android:layout_height">20dp</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:duplicateParentState">true</item>
+    </style>
+
+    <style name="PortraitActionLabel">
+        <item name="android:duplicateParentState">true</item>
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">1dp</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:textColor">@color/text_dim</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="PortraitActionButton">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">44dp</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:background">@drawable/bg_portrait_cta</item>
+        <item name="android:focusable">true</item>
+        <item name="android:textColor">@color/portrait_page</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="PortraitInfoRow" parent="InfoRow">
+        <item name="android:layout_marginTop">@dimen/portrait_info_cell_gap</item>
+    </style>
+
+    <style name="PortraitInfoCell" parent="InfoCellM">
+        <item name="android:minHeight">36dp</item>
+        <item name="android:background">@drawable/bg_portrait_cell</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
+    </style>
+
+    <style name="PortraitInfoValue" parent="InfoCellValueM">
+        <item name="android:layout_marginStart">4dp</item>
+        <item name="android:textColor">@android:color/white</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+</resources>

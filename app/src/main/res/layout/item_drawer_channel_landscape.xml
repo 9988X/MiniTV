@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="2dp"
+    android:background="@drawable/bg_landscape_item"
+    android:focusable="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:duplicateParentState="true"
+        android:orientation="vertical"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp">
+
+        <LinearLayout
+            android:id="@id/portraitChannelHeader"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:duplicateParentState="true"
+            android:baselineAligned="false"
+            android:gravity="center_vertical"
+            android:minHeight="50dp"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvNum"
+                android:duplicateParentState="true"
+                style="@style/LandscapeLine"
+                android:layout_width="42dp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/landscape_item_text"
+                android:textSize="16sp" />
+
+            <FrameLayout
+                style="@style/LandscapeLogoSlot"
+                android:layout_width="46dp"
+                android:layout_height="27dp"
+                android:layout_marginEnd="8dp">
+
+                <TextView android:id="@id/tvDrawerLogo" style="@style/LandscapeLogoText" />
+                <ImageView android:id="@id/ivDrawerLogo" style="@style/LandscapeLogoImage" />
+            </FrameLayout>
+
+            <com.minitv.live.ui.ChannelNameTextView
+                android:id="@+id/tvName"
+                android:duplicateParentState="true"
+                style="@style/LandscapeLine"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:singleLine="false"
+                android:textColor="@color/landscape_item_text"
+                android:textSize="17sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/epgBox"
+            android:duplicateParentState="true"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="8dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:duplicateParentState="true"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/epgNowTime"
+                    android:duplicateParentState="true"
+                    style="@style/LandscapeLine"
+                    android:layout_width="wrap_content"
+                    android:fallbackLineSpacing="false"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tvNow"
+                    android:duplicateParentState="true"
+                    style="@style/LandscapeLine"
+                    android:layout_width="0dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:fallbackLineSpacing="false"
+                    android:textColor="@color/landscape_text"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:id="@+id/epgTrack"
+                android:duplicateParentState="true"
+                android:layout_width="match_parent"
+                android:layout_height="2dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="4dp"
+                android:background="@drawable/bg_mobile_epg_track"
+                android:backgroundTint="@color/landscape_track"
+                android:clipToOutline="true">
+
+                <View
+                    android:id="@+id/epgBar"
+                    android:duplicateParentState="true"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@color/landscape_accent" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:id="@+id/epgNext"
+                android:duplicateParentState="true"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

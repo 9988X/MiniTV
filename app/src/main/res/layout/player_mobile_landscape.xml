@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <include
+        android:id="@+id/landscapeStatus"
+        layout="@layout/player_mobile_status" />
+
+    <LinearLayout
+        android:id="@+id/osdPanel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@drawable/bg_landscape_scrim"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/landscape_edge"
+        android:paddingTop="24dp"
+        android:paddingEnd="@dimen/landscape_edge"
+        android:paddingBottom="16dp"
+        android:visibility="gone">
+
+        <FrameLayout style="@style/LandscapeLogoSlot" android:layout_marginEnd="12dp">
+
+            <TextView
+                android:id="@+id/tvLogo"
+                style="@style/LandscapeLogoText" />
+
+            <ImageView android:id="@+id/ivLogo" style="@style/LandscapeLogoImage" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginEnd="12dp"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvChNum"
+                    style="@style/LandscapeLine"
+                    android:layout_width="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/landscape_accent"
+                    android:textSize="17sp" />
+
+                <TextView
+                    android:id="@+id/tvChName"
+                    style="@style/LandscapeName"
+                    android:layout_width="wrap_content"
+                    android:layout_weight="1" />
+
+                <TextView
+                    android:id="@+id/tvChGroup"
+                    style="@style/LandscapeLine"
+                    android:layout_width="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:maxWidth="88dp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvNow"
+                style="@style/LandscapeLine"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/landscape_text"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvMeta"
+                style="@style/LandscapeLine"
+                android:layout_marginTop="3dp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/landscapeActions"
+            android:layout_width="344dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <LinearLayout android:id="@+id/actList" style="@style/LandscapeAction">
+                <ImageView style="@style/LandscapeActionIcon" android:src="@drawable/ic_channel_list" />
+                <TextView style="@style/PortraitActionLabel" android:text="频道" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/actFav" style="@style/LandscapeAction" android:layout_marginStart="4dp">
+                <ImageView style="@style/LandscapeActionIcon" android:src="@drawable/ic_heart_outline" />
+                <TextView style="@style/PortraitActionLabel" android:text="收藏" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/actInfo" style="@style/LandscapeAction" android:layout_marginStart="4dp">
+                <ImageView style="@style/LandscapeActionIcon" android:src="@drawable/ic_info" />
+                <TextView style="@style/PortraitActionLabel" android:text="信息" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/actSettings" style="@style/LandscapeAction" android:layout_marginStart="4dp">
+                <ImageView style="@style/LandscapeActionIcon" android:src="@drawable/ic_s_settings" />
+                <TextView style="@style/PortraitActionLabel" android:text="设置" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/digitHud"
+        android:layout_width="210dp"
+        android:layout_height="84dp"
+        android:background="@drawable/bg_landscape_osd"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_margin="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <FrameLayout style="@style/LandscapeLogoSlot">
+                <TextView android:id="@+id/digitLogo" style="@style/LandscapeLogoText" />
+                <ImageView android:id="@+id/ivDigitLogo" style="@style/LandscapeLogoImage" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView android:id="@+id/digitName" style="@style/LandscapeName" android:textColor="@color/landscape_accent" />
+                <TextView android:id="@+id/digitSub" style="@style/LandscapeLine" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+    <include layout="@layout/player_landscape_drawer" />
+    <include layout="@layout/player_landscape_info" />
+    <include layout="@layout/player_landscape_settings" />
+
+    <TextView
+        android:id="@+id/tvToast"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:minHeight="44dp"
+        android:maxWidth="360dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="32dp"
+        android:accessibilityLiveRegion="polite"
+        android:background="@drawable/bg_landscape_osd"
+        android:gravity="center"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:textColor="@color/landscape_text"
+        android:textSize="13sp"
+        android:visibility="gone" />
+</FrameLayout>

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="landscape_text">#FFF4F4F1</color>
+    <color name="landscape_secondary">#FFD1D1CA</color>
+    <color name="landscape_accent">#FFF0E78D</color>
+    <color name="landscape_track">#40FFFFFF</color>
+    <color name="landscape_shade">#E6080A0B</color>
+    <color name="landscape_overlay_edge">#66080A0B</color>
+    <dimen name="landscape_drawer_width">420dp</dimen>
+    <dimen name="landscape_info_width">340dp</dimen>
+    <dimen name="landscape_edge">24dp</dimen>
+
+    <style name="LandscapeLine">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:textColor">@color/landscape_secondary</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+    <style name="LandscapeName" parent="LandscapeLine">
+        <item name="android:textColor">@color/landscape_text</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="LandscapeAction" parent="PortraitAction">
+        <item name="android:background">@drawable/bg_landscape_item</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
+    </style>
+
+    <style name="LandscapeActionIcon" parent="PortraitActionIcon">
+        <item name="android:layout_width">22dp</item>
+        <item name="android:layout_height">22dp</item>
+    </style>
+
+    <style name="LandscapeButton" parent="PortraitActionButton">
+        <item name="android:background">@drawable/bg_landscape_item</item>
+        <item name="android:paddingStart">8dp</item>
+        <item name="android:paddingEnd">8dp</item>
+        <item name="android:textColor">@color/landscape_item_text</item>
+    </style>
+
+    <style name="LandscapeLogoSlot">
+        <item name="android:layout_width">64dp</item>
+        <item name="android:layout_height">38dp</item>
+        <item name="android:importantForAccessibility">noHideDescendants</item>
+    </style>
+
+    <style name="LandscapeLogoText">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:gravity">center</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="LandscapeLogoImage">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:visibility">gone</item>
+    </style>
+
+    <style name="LandscapeInfoRow" parent="InfoRow">
+        <item name="android:layout_marginTop">0dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:minHeight">26dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
+    </style>
+
+    <style name="LandscapeInfoLabel" parent="InfoCellLabelM">
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:textColor">@color/landscape_secondary</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+    <style name="LandscapeInfoValue" parent="InfoCellValueM">
+        <item name="android:singleLine">false</item>
+        <item name="android:ellipsize">none</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColor">@color/landscape_text</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+</resources>

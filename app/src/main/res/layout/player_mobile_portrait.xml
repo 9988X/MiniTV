@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <FrameLayout
+        android:id="@+id/portraitVideoUi"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:clipChildren="false">
+
+        <include layout="@layout/player_mobile_status" />
+
+        <LinearLayout
+            android:id="@+id/digitHud"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="8dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/digitLogo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:singleLine="true"
+                android:textColor="@android:color/white"
+                android:textSize="36sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/digitName"
+                android:layout_width="124dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:textColor="@android:color/white"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <FrameLayout
+        android:id="@+id/osdPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_portrait_sheet"
+        android:clickable="true"
+        android:visibility="gone">
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginTop="26dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="20dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <FrameLayout
+                        android:layout_width="@dimen/channel_logo_width"
+                        android:layout_height="@dimen/channel_logo_height"
+                        android:importantForAccessibility="noHideDescendants">
+
+                        <TextView
+                            android:id="@+id/tvLogo"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:singleLine="true"
+                            android:textStyle="bold" />
+
+                        <ImageView
+                            android:id="@+id/ivLogo"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:scaleType="fitCenter"
+                            android:visibility="gone" />
+                    </FrameLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:baselineAligned="false"
+                            android:gravity="center_vertical"
+                            android:minHeight="24dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvChNum"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:fontFamily="monospace"
+                                android:singleLine="true"
+                                android:textColor="@color/text_dim"
+                                android:textSize="12sp" />
+
+                            <TextView
+                                android:id="@+id/tvChName"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:singleLine="true"
+                                android:textColor="@android:color/white"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvChGroup"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:ellipsize="end"
+                                android:maxWidth="112dp"
+                                android:singleLine="true"
+                                android:textColor="@color/text_dim"
+                                android:textSize="12sp"
+                                android:visibility="gone" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvNow"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:ellipsize="end"
+                            android:includeFontPadding="false"
+                            android:minHeight="16dp"
+                            android:singleLine="true"
+                            android:textColor="@color/text_dim"
+                            android:textSize="12sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:minHeight="16dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvMeta"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:fontFamily="monospace"
+                        android:includeFontPadding="false"
+                        android:singleLine="true"
+                        android:textColor="@color/portrait_secondary"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/portraitBuffer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:fontFamily="monospace"
+                        android:includeFontPadding="false"
+                        android:singleLine="true"
+                        android:textColor="@color/portrait_secondary"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout android:id="@+id/actList" style="@style/LandscapeAction" android:layout_marginEnd="8dp">
+                        <ImageView style="@style/LandscapeActionIcon" android:src="@drawable/ic_channel_list" />
+                        <TextView style="@style/PortraitActionLabel" android:text="频道" />
+                    </LinearLayout>
+
+                    <LinearLayout android:id="@+id/actFav" style="@style/LandscapeAction" android:layout_marginEnd="8dp">
+                        <ImageView style="@style/LandscapeActionIcon" android:src="@drawable/ic_heart_outline" />
+                        <TextView style="@style/PortraitActionLabel" android:text="收藏" />
+                    </LinearLayout>
+
+                    <LinearLayout android:id="@+id/actInfo" style="@style/LandscapeAction" android:layout_marginEnd="8dp">
+                        <ImageView style="@style/LandscapeActionIcon" android:src="@drawable/ic_info" />
+                        <TextView style="@style/PortraitActionLabel" android:text="信息" />
+                    </LinearLayout>
+
+                    <LinearLayout android:id="@+id/actSettings" style="@style/LandscapeAction">
+                        <ImageView style="@style/LandscapeActionIcon" android:src="@drawable/ic_s_settings" />
+                        <TextView style="@style/PortraitActionLabel" android:text="设置" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+        </ScrollView>
+
+        <include layout="@layout/view_portrait_sheet_handle" />
+    </FrameLayout>
+
+    <include layout="@layout/player_portrait_drawer" />
+    <include layout="@layout/player_portrait_info" />
+    <include layout="@layout/player_portrait_settings" />
+
+    <TextView
+        android:id="@+id/tvToast"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginHorizontal="16dp"
+        android:accessibilityLiveRegion="polite"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:minHeight="44dp"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:singleLine="true"
+        android:textColor="@android:color/white"
+        android:textSize="13sp"
+        android:visibility="gone" />
+</FrameLayout>

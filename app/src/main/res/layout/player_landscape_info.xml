@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/infoPanel"
+    android:layout_width="@dimen/landscape_info_width"
+    android:layout_height="match_parent"
+    android:layout_gravity="end"
+    android:background="@drawable/bg_landscape_side_right"
+    android:clickable="true"
+    android:visibility="gone">
+
+    <ScrollView
+        android:id="@+id/landscapeInfoScroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginTop="20dp"
+        android:layout_marginBottom="16dp"
+        android:overScrollMode="never"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="40dp"
+            android:paddingEnd="@dimen/landscape_edge">
+
+            <TextView
+                style="@style/LandscapeName"
+                android:layout_height="36dp"
+                android:gravity="center_vertical"
+                android:text="播放信息" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:baselineAligned="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <FrameLayout style="@style/LandscapeLogoSlot">
+                    <TextView android:id="@+id/piLogo" style="@style/LandscapeLogoText" />
+                    <ImageView android:id="@+id/ivPiLogo" style="@style/LandscapeLogoImage" />
+                </FrameLayout>
+
+                <com.minitv.live.ui.ChannelNameTextView
+                    android:id="@+id/piName"
+                    style="@style/LandscapeName"
+                    android:layout_width="0dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="2"
+                    android:singleLine="false"
+                    android:textColor="@color/landscape_accent" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@id/portraitInfoWarning"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textColor="@color/warn"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <LinearLayout android:id="@+id/cellRes" style="@style/LandscapeInfoRow" android:layout_marginTop="8dp">
+                <TextView style="@style/LandscapeInfoLabel" android:text="分辨率" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cellCodec" style="@style/LandscapeInfoRow">
+                <TextView style="@style/LandscapeInfoLabel" android:text="编码" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cellFps" style="@style/LandscapeInfoRow">
+                <TextView style="@style/LandscapeInfoLabel" android:text="帧率" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cellBitrate" style="@style/LandscapeInfoRow">
+                <TextView style="@style/LandscapeInfoLabel" android:text="码率" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cellDecode" style="@style/LandscapeInfoRow">
+                <TextView style="@style/LandscapeInfoLabel" android:text="解码" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cellTransport" style="@style/LandscapeInfoRow">
+                <TextView style="@style/LandscapeInfoLabel" android:text="传输" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cellAudio" style="@style/LandscapeInfoRow">
+                <TextView style="@style/LandscapeInfoLabel" android:text="音频" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cellPlayed" style="@style/LandscapeInfoRow">
+                <TextView style="@style/LandscapeInfoLabel" android:text="时长" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cellDecoder" style="@style/LandscapeInfoRow">
+                <TextView style="@style/LandscapeInfoLabel" android:text="解码器" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cellStart" style="@style/LandscapeInfoRow">
+                <TextView style="@style/LandscapeInfoLabel" android:text="起播" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cellBuffer" style="@style/LandscapeInfoRow">
+                <TextView style="@style/LandscapeInfoLabel" android:text="缓冲" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cellDropped" style="@style/LandscapeInfoRow">
+                <TextView style="@style/LandscapeInfoLabel" android:text="丢帧" />
+                <TextView style="@style/LandscapeInfoValue" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+
+    <include layout="@layout/view_landscape_handle" />
+</FrameLayout>

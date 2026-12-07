@@ -1,6 +1,6 @@
 # MiniTV 直播
 
-MiniTV 是适配 Android TV、手机和平板的 IPTV 客户端，支持 Android 5.0（API 21）及以上。当前版本为 1.4.0，使用 Kotlin、Media3 和系统 MediaCodec，视频仅使用硬件解码。
+MiniTV 是适配 Android TV、手机和平板的 IPTV 客户端，支持 Android 5.0（API 21）及以上。使用 Kotlin、Media3 和系统 MediaCodec，视频仅使用硬件解码。
 
 ## 开始使用
 
@@ -27,6 +27,14 @@ MiniTV 是适配 Android TV、手机和平板的 IPTV 客户端，支持 Android
 在 Intel UHD 770 上，WSA 2407.40000.4.0 的 Latte 解码器硬解了两路 HEVC Main 10、4K 50 fps 原始抓样。MuMu 6.8.14.0 的 Android 15 实例在 Vulkan 和 DirectX 下均可硬解 H.264 4K 25 fps 样片，两路 HEVC 直播均触发硬解能力提示。
 
 ## 构建
+
+在 GitHub Actions 的 **Build APK** 页面点击 **Run workflow**，使用默认的 `ios` 工作流入口。工作流从 `android` 分支构建 Release APK。完成后，在运行详情的 **Artifacts** 中下载 `MiniTV-<版本号>.apk`。
+
+每次新运行将 `versionName` 和 `versionCode` 各加 1。首次为 `1.4.1`（`versionCode` 28），版本号按十进制进位，例如 `1.4.9` → `1.5.0`、`1.9.9` → `2.0.0`。重新运行同一条记录沿用该次版本号。
+
+GitHub 打包默认使用当前运行器的调试证书。需要在多次构建间覆盖安装时，请在仓库 Actions secrets 中配置同一份正式签名的 `MINITV_KEYSTORE_BASE64`（密钥文件的 Base64 内容）、`MINITV_STORE_PASS` 和 `MINITV_KEY_PASS`。签名别名默认为 `minitv`，可通过 Actions 变量 `MINITV_KEY_ALIAS` 设置。
+
+### 本地构建
 
 安装 JDK 17 和 Android SDK 34，通过 `ANDROID_HOME` 或 `local.properties` 的 `sdk.dir` 指定 SDK 路径。
 

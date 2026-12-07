@@ -13,8 +13,11 @@ android {
         applicationId = "com.minitv.live"
         minSdk = 21
         targetSdk = 34
-        versionCode = 27
-        versionName = "1.4.0"
+        // GitHub Actions 传入工作流运行编号，本地构建使用基准版本 1.4.0。
+        val versionOffset = providers.gradleProperty("minitvVersionOffset").getOrElse("0").toInt()
+        val versionNumber = 140 + versionOffset
+        versionCode = 27 + versionOffset
+        versionName = "${versionNumber / 100}.${versionNumber / 10 % 10}.${versionNumber % 10}"
         // 纯 Java/Kotlin + 系统 MediaCodec，无 native 库，不需要 ABI 拆分
         resourceConfigurations += listOf("zh", "en")
     }

@@ -23,7 +23,6 @@ struct ChannelScreen: View {
     @Binding var isPresented: Bool
     var landscape: Bool
     @State private var filter: Filter = .all
-    @State private var query = ""
 
     private var groups: [String] {
         var seen: Set<String> = []
@@ -31,48 +30,34 @@ struct ChannelScreen: View {
     }
 
     private var channels: [Channel] {
-        let filtered: [Channel]
         switch filter {
-        case .all:
-            filtered = library.channels
-        case .favorites:
-            filtered = library.channels.filter { library.favorites.contains($0.url) }
-        case .history:
-            filtered = library.history.compactMap { url in library.channels.first { $0.url == url } }
-        case .group(let group):
-            filtered = library.channels.filter { $0.group == group }
+        case .all: library.channels
+        case .favorites: library.channels.filter { library.favorites.contains($0.url) }
+        case .history: library.history.compactMap { url in library.channels.first { $0.url == url } }
+        case .group(let group): library.channels.filter { $0.group == group }
         }
-        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !search.isEmpty else { return filtered }
-        return filtered.filter { $0.name.localizedCaseInsensitiveContains(search) || String($0.number) == search }
     }
 
     var body: some View {
         GeometryReader { geometry in
             VStack(alignment: .leading, spacing: landscape ? 6 : 0) {
-                if landscape {
-                    Text("频道列表")
-                        .font(.system(size: 18, weight: .bold))
-                        .accessibilityAddTraits(.isHeader)
-                        .frame(height: 36)
-                        .padding(.leading, 12)
-                } else {
-                    portraitHeader
-                }
+                Text(landscape ? "频道列表" : "频道")
+                    .font(.system(size: landscape ? 18 : 16, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(height: landscape ? 36 : 44)
+                    .padding(.leading, landscape ? 12 : 16)
                 HStack(spacing: landscape ? 8 : 0) {
                     groupList
-                        .frame(width: landscape ? (max(0, geometry.size.width - 52) * 0.30) : 112)
-                        .background(landscape ? .clear : Color.black.opacity(0.14))
+                        .frame(width: landscape ? (max(0, geometry.size.width - 52) * 0.30) : 104)
                     channelList
                 }
             }
             .padding(.leading, landscape ? 12 : 0)
             .padding(.trailing, landscape ? 32 : 0)
-            .padding(.top, landscape ? 20 : 0)
+            .padding(.top, landscape ? 20 : 28)
             .padding(.bottom, landscape ? 16 : 0)
         }
         .foregroundStyle(landscape ? LandscapePalette.text : .white)
-        .background(landscape ? .clear : PlayerPalette.panel)
         .overlay(alignment: .top) {
             if landscape {
                 LandscapePanelHandle(label: "关闭频道列表", close: { isPresented = false })
@@ -80,69 +65,33 @@ struct ChannelScreen: View {
         }
     }
 
-    private var portraitHeader: some View {
-        HStack(spacing: 12) {
-            Button { isPresented = false } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 36)
-                    .background(PlayerPalette.card, in: Circle())
-            }
-            .accessibilityLabel("关闭频道列表")
-            VStack(alignment: .leading, spacing: 3) {
-                Text(filter == .all ? "频道列表" : filter.title).font(.headline)
-                Text("\(channels.count) 个频道")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 6)
-            TextField("搜索频道或频道号", text: $query)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(.horizontal, 12)
-                .frame(width: 150, height: 38)
-                .background(PlayerPalette.card, in: RoundedRectangle(cornerRadius: 9))
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-    }
-
     private var groupList: some View {
-        ScrollView(showsIndicators: !landscape) {
-            LazyVStack(spacing: landscape ? 0 : 3) {
-                filterButton(.all, icon: "list.bullet")
-                filterButton(.favorites, icon: "heart")
-                filterButton(.history, icon: "clock.arrow.circlepath")
-                ForEach(groups, id: \.self) { name in
-                    filterButton(.group(name), icon: "square.stack.3d.up")
-                }
+        ScrollView(showsIndicators: false) {
+            LazyVStack(spacing: 0) {
+                filterButton(.all)
+                filterButton(.favorites)
+                filterButton(.history)
+                ForEach(groups, id: \.self) { name in filterButton(.group(name)) }
             }
-            .padding(landscape ? 0 : 8)
         }
     }
 
     private var channelList: some View {
         let filtered = channels
         return ScrollViewReader { scroll in
-            ScrollView(showsIndicators: !landscape) {
-                LazyVStack(spacing: 2) {
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: landscape ? 2 : 0) {
                     if filtered.isEmpty {
-                        Text(query.isEmpty ? "此分组没有频道" : "没有匹配的频道")
+                        Text("此分组没有频道")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, minHeight: 160)
                     }
                     ForEach(filtered) { channel in channelRow(channel) }
                 }
-                .padding(landscape ? 0 : 8)
             }
-            .onAppear {
-                if landscape { scrollToChannel(in: filtered, with: scroll) }
-            }
-            .onChange(of: filter) { _ in
-                if landscape { scrollToChannel(in: filtered, with: scroll) }
-            }
+            .onAppear { scrollToChannel(in: filtered, with: scroll) }
+            .onChange(of: filter) { _ in scrollToChannel(in: filtered, with: scroll) }
         }
     }
 
@@ -151,28 +100,30 @@ struct ChannelScreen: View {
         if let anchor { scroll.scrollTo(anchor.id, anchor: .top) }
     }
 
-    private func filterButton(_ value: Filter, icon: String) -> some View {
-        Button { filter = value } label: {
-            Group {
-                if landscape { Text(value.title) }
-                else { Label(value.title, systemImage: icon) }
-            }
-            .font(.system(size: landscape ? 16 : 13, weight: filter == value ? .semibold : .regular))
-            .lineLimit(landscape ? 2 : 1)
-            .padding(.leading, 10)
-            .padding(.trailing, 6)
-            .frame(maxWidth: .infinity, minHeight: landscape ? 48 : 40, alignment: .leading)
-            .background(!landscape && filter == value ? PlayerPalette.active : .clear,
-                        in: RoundedRectangle(cornerRadius: 8))
-            .foregroundStyle(filter == value ? AnyShapeStyle(.tint) : AnyShapeStyle(landscape ? LandscapePalette.text : .white.opacity(0.72)))
-            .contentShape(Rectangle())
+    private func filterButton(_ value: Filter) -> some View {
+        let selected = filter == value
+        let normalColor = landscape ? LandscapePalette.text : PortraitPalette.dim
+        let selectedColor = landscape ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.white)
+        return Button { filter = value } label: {
+            Text(value.title)
+                .font(.system(size: landscape ? 16 : 13, weight: selected && landscape ? .semibold : .regular))
+                .lineLimit(landscape ? 2 : 1)
+                .padding(.leading, landscape ? 10 : 16)
+                .padding(.trailing, landscape ? 6 : 8)
+                .frame(maxWidth: .infinity, minHeight: landscape ? 48 : 52, alignment: .leading)
+                .foregroundStyle(selected ? selectedColor : AnyShapeStyle(normalColor))
+                .background(!landscape && selected ? PortraitPalette.groupSelection : .clear)
+                .overlay(alignment: .leading) {
+                    if !landscape && selected { Rectangle().fill(.tint).frame(width: 4) }
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(filter == value ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func channelRow(_ channel: Channel) -> some View {
-        TimelineView(.periodic(from: .now, by: landscape ? 1 : 30)) { timeline in
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
             channelRow(channel, at: timeline.date)
         }
     }
@@ -200,7 +151,7 @@ struct ChannelScreen: View {
                                 .font(.system(size: channel.number > 999 ? 13 : 16, weight: .medium))
                                 .monospacedDigit()
                                 .frame(width: 34, alignment: .leading)
-                            LandscapeChannelLogo(channel: channel, width: 46)
+                            ChannelLogoView(channel: channel, width: 46)
                             Text(channel.name)
                                 .font(.system(size: 17))
                                 .lineLimit(2)
@@ -209,51 +160,46 @@ struct ChannelScreen: View {
                         .foregroundStyle(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(LandscapePalette.text))
                         .frame(minHeight: schedule.isEmpty ? 50 : 40)
                         if !schedule.isEmpty {
-                            landscapeProgramme(current, upcoming: upcoming, progress: progress)
+                            channelProgramme(current, upcoming: upcoming, progress: progress)
                                 .padding(.bottom, 8)
                         }
                     }
                     .padding(.horizontal, 10)
                 } else {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 11) {
-                            channelLogo(channel)
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 7) {
-                                    Text(String(format: "%03d", channel.number))
-                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(.tint)
-                                    Text(channel.name)
-                                        .font(.system(size: 14, weight: selected ? .semibold : .regular))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 2)
-                                    if favorite {
-                                        Image(systemName: "heart.fill")
-                                            .font(.system(size: 11))
-                                            .foregroundStyle(.tint)
-                                    }
-                                }
-                                HStack(spacing: 5) {
-                                    Text(channel.group).lineLimit(1)
-                                    if let current { Text("· \(current.title)").lineLimit(1) }
-                                }
-                                .font(.system(size: 11))
-                                .foregroundStyle(.white.opacity(0.54))
-                            }
-                            if selected {
-                                Image(systemName: "speaker.wave.2.fill")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(.tint)
-                                    .accessibilityLabel("正在播放")
-                            }
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 0) {
+                            Text(channel.number, format: .number.grouping(.never))
+                                .font(.system(size: channel.number > 999 ? 17 : 22, weight: .bold))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(width: 44, alignment: .leading)
+                            ChannelLogoView(channel: channel, width: 34)
+                                .padding(.leading, 8)
+                                .padding(.trailing, 6)
+                            Text(channel.name)
+                                .font(.system(size: 14))
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        if selected {
-                            portraitProgramme(current, upcoming: upcoming, progress: progress)
+                        .frame(height: schedule.isEmpty ? 52 : 42)
+                        .padding(.horizontal, 12)
+                        if !schedule.isEmpty {
+                            channelProgramme(current, upcoming: upcoming, progress: progress)
+                                .padding(.leading, 64)
+                                .padding(.trailing, 12)
+                                .padding(.bottom, 3)
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 9)
-                    .background(selected ? PlayerPalette.active : .clear, in: RoundedRectangle(cornerRadius: 9))
+                    .background {
+                        if selected { Rectangle().fill(.tint).opacity(0.14) }
+                    }
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(PortraitPalette.divider).frame(height: 0.5).allowsHitTesting(false)
+                    }
+                    .overlay(alignment: .leading) {
+                        if selected { Rectangle().fill(.tint).frame(width: 4).allowsHitTesting(false) }
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -269,58 +215,33 @@ struct ChannelScreen: View {
         }
     }
 
-    private func landscapeProgramme(_ current: Programme?, upcoming: [Programme], progress: Double) -> some View {
+    private func channelProgramme(_ current: Programme?, upcoming: [Programme], progress: Double) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             if let current {
-                HStack(spacing: 6) {
+                HStack(spacing: landscape ? 6 : 4) {
                     Text(programmeTimeRange(current))
                         .monospacedDigit()
                         .fixedSize()
-                    Text(current.title).foregroundStyle(LandscapePalette.text)
+                    Text(current.title).foregroundStyle(landscape ? LandscapePalette.text : .white)
                 }
-                progressBar(progress, track: Color.white.opacity(0.25))
-                    .frame(height: 2)
-                    .padding(.vertical, 3)
-            } else if upcoming.isEmpty {
-                Text("暂无在播节目")
+                progressBar(progress, track: landscape ? .white.opacity(0.25) : PortraitPalette.track)
+                    .frame(height: landscape ? 2 : 6)
+                    .padding(.vertical, landscape ? 3 : 4)
+            } else if !landscape || upcoming.isEmpty {
+                Text(upcoming.first.map { "\($0.start.formatted(programmeClock)) 起" } ?? "暂无在播节目")
             }
             ForEach(upcoming.indices, id: \.self) { index in
                 let programme = upcoming[index]
-                Text("\(programme.start.formatted(LandscapePalette.clock)) \(programme.title)")
+                Text("\(programme.start.formatted(programmeClock)) \(programme.title)")
             }
         }
-        .font(.system(size: 11))
+        .font(.system(size: landscape ? 11 : 12))
         .lineLimit(1)
-        .foregroundStyle(LandscapePalette.secondary)
-    }
-
-    @ViewBuilder
-    private func portraitProgramme(_ current: Programme?, upcoming: [Programme], progress: Double) -> some View {
-        if let current {
-            HStack(spacing: 7) {
-                Text(programmeTimeRange(current))
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.64))
-                progressBar(progress, track: Color.white.opacity(0.11))
-                    .frame(height: 3)
-            }
-        }
-        ForEach(upcoming.indices, id: \.self) { index in
-            let programme = upcoming[index]
-            HStack(spacing: 7) {
-                Text(programme.start, format: .dateTime.hour().minute())
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.tint)
-                Text(programme.title)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.62))
-                    .lineLimit(1)
-            }
-        }
+        .foregroundStyle(landscape ? LandscapePalette.secondary : PortraitPalette.dim)
     }
 
     private func programmeTimeRange(_ programme: Programme) -> String {
-        "\(programme.start.formatted(LandscapePalette.clock))–\(programme.effectiveEnd.formatted(LandscapePalette.clock))"
+        "\(programme.start.formatted(programmeClock))–\(programme.effectiveEnd.formatted(programmeClock))"
     }
 
     private func progressBar(_ progress: Double, track: Color) -> some View {
@@ -332,24 +253,6 @@ struct ChannelScreen: View {
         }
         .accessibilityHidden(true)
     }
-
-    private func channelLogo(_ channel: Channel) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7).fill(PlayerPalette.card)
-            if let logo = channel.logo {
-                ChannelLogoImage(url: logo) {
-                    Image(systemName: "tv").foregroundStyle(.secondary)
-                }
-                .padding(3)
-            } else {
-                Text(String(channel.name.prefix(1)))
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.tint)
-            }
-        }
-        .frame(width: 40, height: 32)
-        .accessibilityHidden(true)
-    }
 }
 
 @MainActor
@@ -359,10 +262,6 @@ struct SettingsScreen: View {
     var landscape: Bool
     @State private var name = ""
     @State private var address = ""
-    @State private var guideAddress = ""
-    @State private var userAgent = ""
-    @State private var referer = ""
-    @State private var showFiles = false
     @State private var showImport = false
     @State private var showImportFiles = false
     @State private var showImportError = false
@@ -408,6 +307,8 @@ struct SettingsScreen: View {
 
     private var theme: PlayerTheme { PlayerTheme(rawValue: library.themeColor) ?? .default }
     private var appVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—" }
+    private var detailColor: Color { landscape ? LandscapePalette.secondary : PortraitPalette.secondary }
+    private var valueColor: Color { landscape ? LandscapePalette.secondary : PortraitPalette.dim }
 
     var body: some View {
         Group {
@@ -415,15 +316,9 @@ struct SettingsScreen: View {
             else { portraitSettings }
         }
         .tint(landscape ? theme.landscapeAccent : theme.accent)
-        .onAppear {
-            guideAddress = library.guideAddress
-            userAgent = library.userAgent
-            referer = library.referer
-            logoCacheBytes = ChannelLogoImageCache.byteCount
-        }
+        .onAppear { logoCacheBytes = ChannelLogoImageCache.byteCount }
         .sheet(isPresented: $showImport) { importSheet }
         .sheet(item: $editor) { field in editSheet(field) }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: sourceFileTypes, onCompletion: importFile)
         .alert("操作失败", isPresented: $showError) {
             Button("确定", role: .cancel) {}
         } message: {
@@ -473,7 +368,7 @@ struct SettingsScreen: View {
                             .accessibilityAddTraits(.isHeader)
                             .padding(.top, 12)
                             .padding(.bottom, 6)
-                        settingsPage
+                        settingsPage(selectedPage)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 16)
@@ -504,8 +399,8 @@ struct SettingsScreen: View {
     }
 
     @ViewBuilder
-    private var settingsPage: some View {
-        switch selectedPage {
+    private func settingsPage(_ page: SettingsPage) -> some View {
+        switch page {
         case .live: sourceSettings
         case .guide: guideSettings
         case .playback: playbackSettings
@@ -574,7 +469,7 @@ struct SettingsScreen: View {
             settingsRow("优先按频道名称匹配", icon: "gearshape.fill", detail: "先按名称模糊匹配，找不到时使用节目单频道 ID") {
                 Text(library.preferGuideName ? "已开启" : "已关闭")
                     .font(.system(size: 13))
-                    .foregroundStyle(library.preferGuideName ? AnyShapeStyle(.tint) : AnyShapeStyle(LandscapePalette.secondary))
+                    .foregroundStyle(library.preferGuideName ? AnyShapeStyle(.tint) : AnyShapeStyle(valueColor))
                     .accessibilityHidden(true)
                 Toggle("优先按频道名称匹配", isOn: $library.preferGuideName)
                     .labelsHidden()
@@ -608,7 +503,7 @@ struct SettingsScreen: View {
                 }
             } label: {
                 settingsRow("主题色", icon: "paintpalette.fill") {
-                    Circle().fill(theme.landscapeAccent).frame(width: 12, height: 12)
+                    Circle().fill(.tint).frame(width: 12, height: 12)
                     Text(theme.label).font(.system(size: 13)).foregroundStyle(.tint)
                 }
             }
@@ -652,41 +547,48 @@ struct SettingsScreen: View {
                              drawsDivider: Bool = true) -> some View {
         settingsRow(title, icon: icon, detail: detail, drawsDivider: drawsDivider) {
             Text(value)
-                .font(.system(size: 13))
-                .foregroundStyle(LandscapePalette.secondary)
+                .font(.system(size: 13, design: landscape ? .default : .monospaced))
+                .foregroundStyle(valueColor)
                 .lineLimit(1)
-                .frame(maxWidth: 150, alignment: .trailing)
+                .frame(maxWidth: landscape ? 150 : 100, alignment: .trailing)
         }
     }
 
     private func settingsRow<Accessory: View>(_ title: String, icon: String, detail: String? = nil,
                                                drawsDivider: Bool = true, @ViewBuilder accessory: () -> Accessory) -> some View {
-        HStack(spacing: 16) {
+        HStack(spacing: landscape ? 16 : 14) {
             Image(systemName: icon)
-                .font(.system(size: 17))
-                .foregroundStyle(LandscapePalette.secondary)
-                .frame(width: 22)
+                .font(.system(size: landscape ? 17 : 13, weight: landscape ? .regular : .semibold))
+                .foregroundStyle(landscape ? AnyShapeStyle(detailColor) : AnyShapeStyle(.tint))
+                .frame(width: landscape ? 22 : 24, height: 24)
+                .background {
+                    if !landscape { RoundedRectangle(cornerRadius: 6).fill(.tint).opacity(0.14) }
+                }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(.system(size: 16))
                 if let detail {
                     Text(detail)
                         .font(.system(size: 12))
-                        .foregroundStyle(LandscapePalette.secondary)
-                        .lineLimit(2)
+                        .foregroundStyle(detailColor)
+                        .lineLimit(landscape ? 2 : 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .layoutPriority(1)
             HStack(spacing: 8, content: accessory)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-        .frame(minHeight: 56)
-        .foregroundStyle(LandscapePalette.text)
+        .padding(.horizontal, landscape ? 16 : 14)
+        .padding(.vertical, landscape ? 6 : 12)
+        .frame(minHeight: landscape ? 56 : 64)
+        .foregroundStyle(landscape ? LandscapePalette.text : .white)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
-            if drawsDivider { Rectangle().fill(.white.opacity(0.07)).frame(height: 0.5) }
+            if drawsDivider {
+                Rectangle().fill(landscape ? .white.opacity(0.07) : PortraitPalette.divider)
+                    .frame(height: 0.5)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
@@ -733,9 +635,6 @@ struct SettingsScreen: View {
             case .userAgent: try library.setNetworkSettings(userAgent: editValue, referer: library.referer)
             case .referer: try library.setNetworkSettings(userAgent: library.userAgent, referer: editValue)
             }
-            guideAddress = library.guideAddress
-            userAgent = library.userAgent
-            referer = library.referer
             editor = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -767,114 +666,63 @@ struct SettingsScreen: View {
 
     private var portraitSettings: some View {
         VStack(spacing: 0) {
-            HStack {
-                Button { isPresented = false } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(width: 38, height: 38)
-                        .background(PlayerPalette.card, in: Circle())
-                }
-                Spacer()
-                Text("设置").font(.headline)
-                Spacer()
-                Button("完成") { isPresented = false }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minWidth: 42)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            Form {
-                Section("播放") {
-                    Picker("主题色", selection: Binding(
-                        get: { library.themeColor },
-                        set: { library.setThemeColor($0) }
-                    )) {
-                        ForEach(PlayerTheme.allCases) { theme in
-                            Text(theme.label).tag(theme.rawValue)
-                        }
+            portraitSettingsHeader
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(SettingsPage.allCases) { page in
+                        Text(page.rawValue)
+                            .font(.system(size: 14))
+                            .foregroundStyle(PortraitPalette.secondary)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.top, 16)
+                            .padding(.bottom, 8)
+                        settingsPage(page)
+                            .padding(4)
+                            .background(PortraitPalette.card, in: RoundedRectangle(cornerRadius: 8))
+                            .padding(.bottom, 8)
                     }
                 }
-                Section("网络") {
-                    TextField("User-Agent", text: $userAgent, axis: .vertical)
-                        .lineLimit(1...3)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    addressField("Referer（可选）", text: $referer)
-                    Button("保存网络设置", action: saveNetworkSettings)
-                }
-                if !library.sources.isEmpty {
-                    Section("直播源") {
-                        ForEach(library.sources) { sourceRow($0) }
-                            .disabled(library.editingSources)
-                    }
-                }
-                Section("导入直播源") {
-                    TextField("名称（可选）", text: $name)
-                    addressField("M3U、M3U8 或 TXT 地址", text: $address)
-                    Button("从地址导入", action: importAddress)
-                        .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || library.editingSources)
-                    Button("从文件导入") { showFiles = true }
-                        .disabled(library.editingSources)
-                }
-                if library.editingSources { ProgressView("正在更新直播源…") }
-                Section {
-                    addressField("XMLTV 节目单地址", text: $guideAddress)
-                    Button("保存节目单地址", action: saveGuideAddress)
-                    Toggle("优先按频道名称匹配", isOn: $library.preferGuideName)
-                    LabeledContent("状态", value: library.guideStatus)
-                    Button("刷新节目单", action: library.refreshGuide)
-                        .disabled(library.guideRequest == nil)
-                } header: {
-                    Text("节目")
-                } footer: {
-                    Text("地址留空时使用直播列表附带的节目单。")
-                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
             }
-            .scrollContentBackground(.hidden)
-            .background(PlayerPalette.page)
+
+            Text("下滑标题栏退出设置")
+                .font(.system(size: 12))
+                .foregroundStyle(PortraitPalette.secondary)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
         }
-        .foregroundStyle(.white)
-        .background(PlayerPalette.page)
+        .background(PortraitPalette.page.opacity(0.4).ignoresSafeArea())
+        .accessibilityAction(.escape) { isPresented = false }
     }
-    private func sourceRow(_ source: PlaylistSource) -> some View {
-        HStack(spacing: 12) {
-            Button {
-                library.selectSource(source.id)
-                isPresented = false
-            } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(source.name).foregroundStyle(.primary)
-                        Text("\(source.playlist.channels.count) 个频道")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    if source.id == library.activeSourceID {
-                        Image(systemName: "checkmark").accessibilityLabel("当前直播源")
-                    }
+
+    private var portraitSettingsHeader: some View {
+        Button { isPresented = false } label: {
+            Text("设置")
+                .font(.system(size: 16, weight: .bold))
+                .padding(.top, 4)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .overlay(alignment: .top) {
+                    Capsule().fill(Color(white: 0.29))
+                        .frame(width: 32, height: 4)
+                        .padding(.top, 4)
+                }
+                .overlay(alignment: .trailing) {
+                    Text(appVersion)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(PortraitPalette.secondary)
+                        .padding(.trailing, 16)
+                        .accessibilityHidden(true)
                 }
                 .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            Menu {
-                if let url = source.address {
-                    Button { importPlaylist(url, refreshing: source) } label: {
-                        Label("刷新", systemImage: "arrow.clockwise")
-                    }
-                }
-                Button(role: .destructive) {
-                    sourceToRemove = source
-                    showRemoval = true
-                } label: { Label("删除", systemImage: "trash") }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("管理\(source.name)")
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("关闭设置")
+        .simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { drag in
+            let movement = drag.translation
+            if movement.height >= 60 && movement.height > abs(movement.width) * 1.5 { isPresented = false }
+        })
     }
 
     private func addressField(_ title: String, text: Binding<String>) -> some View {
@@ -915,23 +763,6 @@ struct SettingsScreen: View {
         }
     }
 
-    private func saveGuideAddress() {
-        do {
-            try library.setGuideAddress(guideAddress)
-            guideAddress = library.guideAddress
-        } catch {
-            present(error)
-        }
-    }
-
-    private func saveNetworkSettings() {
-        do {
-            try library.setNetworkSettings(userAgent: userAgent, referer: referer)
-        } catch {
-            present(error)
-        }
-    }
-
     private func present(_ error: Error) {
         errorMessage = error.localizedDescription
         if showImport { showImportError = true } else { showError = true }
@@ -965,7 +796,7 @@ struct PlaybackDetails: View {
                     .accessibilityAddTraits(.isHeader)
                 if let channel = library.channel {
                     HStack(spacing: 8) {
-                        LandscapeChannelLogo(channel: channel, width: 64)
+                        ChannelLogoView(channel: channel, width: 64)
                         Text(channel.name)
                             .font(.system(size: 18, weight: .bold))
                             .foregroundStyle(.tint)
@@ -979,13 +810,13 @@ struct PlaybackDetails: View {
                         .foregroundStyle(.orange)
                         .padding(.bottom, 4)
                 }
-                ForEach(metrics) { metric in
+                ForEach(Metric.allCases) { metric in
                     HStack(spacing: 12) {
-                        Text(metric.title)
+                        Text(metric.rawValue)
                             .font(.system(size: 13))
                             .foregroundStyle(LandscapePalette.secondary)
                             .fixedSize()
-                        Text(metric.value)
+                        Text(value(of: metric))
                             .font(.system(size: 14))
                             .monospacedDigit()
                             .multilineTextAlignment(.trailing)
@@ -1007,70 +838,74 @@ struct PlaybackDetails: View {
     }
 
     private var portraitDetails: some View {
-        TimelineView(.periodic(from: .now, by: 5)) { timeline in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("播放信息").font(.headline)
-                            Text(library.channel.map { String(format: "%03d · %@ · %@", $0.number, $0.name, $0.group) } ?? "等待频道")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        Button { isPresented = false } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 13, weight: .semibold))
-                                .frame(width: 34, height: 34)
-                                .background(PlayerPalette.card, in: Circle())
-                        }
-                        .accessibilityLabel("关闭播放信息")
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let channel = library.channel {
+                    HStack(spacing: 10) {
+                        ChannelLogoView(channel: channel, width: 90)
+                        Text(channel.name)
+                            .font(.system(size: 17, weight: .bold))
+                            .lineLimit(1)
                     }
-                    .padding(.bottom, 2)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 6) {
-                        ForEach(metrics) { metric in detailCell(metric.title, metric.value) }
-                    }
-                    if let channel = library.channel {
-                        programmeRows(channel, at: timeline.date)
-                    }
+                    .accessibilityAddTraits(.isHeader)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 16)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                if player.audioUnavailable {
+                    Text("当前音轨无法解码")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.orange)
+                        .padding(.top, 12)
+                }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible())], spacing: 7) {
+                    ForEach(portraitMetrics) { metric in detailCell(metric) }
+                }
+                .padding(.top, 16)
             }
-            .background(PlayerPalette.panel)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 16)
+        }
+        .padding(.top, 28)
+    }
+
+    private enum Metric: String, CaseIterable, Identifiable {
+        case resolution = "分辨率", codec = "编码", frameRate = "帧率", bitrate = "码率"
+        case decoding = "解码", transport = "传输", audio = "音频", duration = "时长"
+        case decoder = "解码器", startup = "起播", buffer = "缓冲", droppedFrames = "丢帧"
+
+        var id: Self { self }
+
+        var portraitTitle: String {
+            switch self {
+            case .codec: "编码格式"
+            case .duration: "播放时长"
+            default: rawValue
+            }
         }
     }
 
-    private struct Metric: Identifiable {
-        let title: String
-        let value: String
-        var id: String { title }
+    private let portraitMetrics: [Metric] = [
+        .resolution, .codec, .bitrate, .frameRate, .transport, .decoding,
+        .audio, .duration, .decoder, .startup, .buffer, .droppedFrames
+    ]
 
-        init(_ title: String, _ value: String) {
-            self.title = title
-            self.value = value
-        }
-    }
-
-    private var metrics: [Metric] {
+    private func value(of metric: Metric) -> String {
         let playing = player.status == .playing
-        return [
-            Metric("分辨率", resolutionLabel),
-            Metric("编码", player.videoCodec),
-            Metric("帧率", player.frameRate > 0 ? String(format: "%.1f fps", player.frameRate) : "—"),
-            Metric("码率", player.bitrate > 0 ? String(format: "%.1f Mbps", player.bitrate / 1_000_000) : "—"),
-            Metric("解码", playing ? "系统解码" : statusLabel),
-            Metric("传输", transportLabel),
-            Metric("音频", player.audioUnavailable ? "不可用" : player.audioCodec),
-            Metric("时长", Duration.seconds(player.playedSeconds).formatted(.time(pattern: .minuteSecond))),
-            Metric("解码器", playing ? player.decoder : "—"),
-            Metric("起播", player.firstFrameMilliseconds >= 0 ? "\(player.firstFrameMilliseconds) ms" : "—"),
-            Metric("缓冲", playing ? String(format: "%.1f s", player.bufferDuration) : "—"),
-            Metric("丢帧", player.droppedFrames.map { String($0) } ?? "—")
-        ]
+        switch metric {
+        case .resolution: return resolutionLabel
+        case .codec: return player.videoCodec
+        case .frameRate: return player.frameRate > 0 ? String(format: "%.1f fps", player.frameRate) : "—"
+        case .bitrate: return player.bitrate > 0 ? String(format: "%.1f Mbps", player.bitrate / 1_000_000) : "—"
+        case .decoding: return playing ? "系统解码" : statusLabel
+        case .transport: return transportLabel
+        case .audio: return player.audioUnavailable ? "不可用" : player.audioCodec
+        case .duration:
+            let pattern: Duration.TimeFormatStyle.Pattern = player.playedSeconds >= 3600 ? .hourMinuteSecond : .minuteSecond
+            return Duration.seconds(player.playedSeconds).formatted(.time(pattern: pattern))
+        case .decoder: return playing ? player.decoder : "—"
+        case .startup: return player.firstFrameMilliseconds >= 0 ? "\(player.firstFrameMilliseconds) ms" : "—"
+        case .buffer: return playing ? String(format: "%.1f s", player.bufferDuration) : "—"
+        case .droppedFrames: return player.droppedFrames.map { String($0) } ?? "—"
+        }
     }
 
     private var transportLabel: String {
@@ -1097,68 +932,27 @@ struct PlaybackDetails: View {
         }
     }
 
-    private func detailCell(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.white.opacity(0.57))
-            Text(value)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(PlayerPalette.card, in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func programmeRows(_ channel: Channel, at date: Date) -> some View {
-        let schedule = library.programmes(for: channel)
-        let current = schedule.last { $0.isOnAir(at: date) }
-        let upcoming = Array(schedule.lazy.filter { $0.start > date }.prefix(4))
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .foregroundStyle(.tint)
-                Text("节目")
-                    .font(.system(size: 12, weight: .semibold))
-                Spacer()
-                Text(library.guideStatus)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            if let current {
-                programmeLine("正在播", current.title, at: current.start)
-            }
-            ForEach(upcoming, id: \.start) { next in
-                programmeLine("即将播", next.title, at: next.start)
-            }
-            if current == nil && upcoming.isEmpty {
-                Text(schedule.isEmpty ? "该频道暂无节目单" : "节目单已播完")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(10)
-        .background(PlayerPalette.card, in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func programmeLine(_ kind: String, _ title: String, at date: Date) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Text(kind)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.tint)
-                .frame(width: 40, alignment: .leading)
-            Text(date, format: .dateTime.hour().minute())
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.secondary)
-            Text(title)
-                .font(.system(size: 11))
+    private func detailCell(_ metric: Metric) -> some View {
+        HStack(spacing: 4) {
+            Text(metric.portraitTitle)
+                .font(.system(size: 12))
+                .foregroundStyle(PortraitPalette.dim)
+                .fixedSize()
+            Text(value(of: metric))
+                .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(.white)
                 .lineLimit(1)
+                .truncationMode(.middle)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
+        .padding(.horizontal, 10)
+        .frame(minHeight: 36)
+        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

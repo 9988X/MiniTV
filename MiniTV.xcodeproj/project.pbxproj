@@ -15,7 +15,7 @@
         A10000000000000000000007 /* MiniTVCore in Frameworks */ = {isa = PBXBuildFile; productRef = A90000000000000000000002 /* MiniTVCore */; };
         A10000000000000000000008 /* NativeTSPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* NativeTSPlayer.swift */; };
         A10000000000000000000009 /* MP2-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* MP2-LICENSE.txt */; };
-        A1000000000000000000000A /* LandscapeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* LandscapeViews.swift */; };
+        A1000000000000000000000A /* PlayerOverlayViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* PlayerOverlayViews.swift */; };
         A1000000000000000000000B /* ChannelLogoImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* ChannelLogoImage.swift */; };
 /* End PBXBuildFile section */
 
@@ -30,7 +30,7 @@
         A20000000000000000000008 /* MiniTV.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MiniTV.app; sourceTree = BUILT_PRODUCTS_DIR; };
         A20000000000000000000009 /* NativeTSPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeTSPlayer.swift; sourceTree = "<group>"; };
         A20000000000000000000010 /* MP2-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "MP2-LICENSE.txt"; sourceTree = "<group>"; };
-        A20000000000000000000011 /* LandscapeViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LandscapeViews.swift; sourceTree = "<group>"; };
+        A20000000000000000000011 /* PlayerOverlayViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerOverlayViews.swift; sourceTree = "<group>"; };
         A20000000000000000000012 /* ChannelLogoImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChannelLogoImage.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -58,7 +58,7 @@
                 A20000000000000000000009 /* NativeTSPlayer.swift */,
                 A20000000000000000000004 /* LibraryViews.swift */,
                 A20000000000000000000012 /* ChannelLogoImage.swift */,
-                A20000000000000000000011 /* LandscapeViews.swift */,
+                A20000000000000000000011 /* PlayerOverlayViews.swift */,
                 A20000000000000000000005 /* Assets.xcassets */,
                 A20000000000000000000006 /* Info.plist */,
                 A20000000000000000000007 /* PrivacyInfo.xcprivacy */,
@@ -141,7 +141,7 @@
                 A10000000000000000000008 /* NativeTSPlayer.swift in Sources */,
                 A10000000000000000000004 /* LibraryViews.swift in Sources */,
                 A1000000000000000000000B /* ChannelLogoImage.swift in Sources */,
-                A1000000000000000000000A /* LandscapeViews.swift in Sources */,
+                A1000000000000000000000A /* PlayerOverlayViews.swift in Sources */,
             );
             runOnlyForDeploymentPostprocessing = 0;
         };

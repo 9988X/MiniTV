@@ -305,7 +305,7 @@ struct VideoSurface: UIViewRepresentable {
 
 @MainActor
 struct PlayerGestureSurface: UIViewRepresentable {
-    let verticalSwipesOnly: Bool
+    let landscape: Bool
     var onTap: () -> Void
     var onDoubleTap: () -> Void
     var onLongPress: () -> Void
@@ -324,12 +324,14 @@ struct PlayerGestureSurface: UIViewRepresentable {
         let doubleTap = UITapGestureRecognizer(target: context.coordinator,
                                                action: #selector(Coordinator.didDoubleTap))
         doubleTap.numberOfTapsRequired = 2
+        doubleTap.isEnabled = landscape
         doubleTap.delegate = context.coordinator
         singleTap.require(toFail: doubleTap)
         view.addGestureRecognizer(doubleTap)
         let longPress = UILongPressGestureRecognizer(target: context.coordinator,
                                                       action: #selector(Coordinator.didLongPress(_:)))
         longPress.minimumPressDuration = 0.65
+        longPress.isEnabled = landscape
         longPress.delegate = context.coordinator
         singleTap.require(toFail: longPress)
         doubleTap.require(toFail: longPress)
@@ -344,6 +346,11 @@ struct PlayerGestureSurface: UIViewRepresentable {
 
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.parent = self
+        for gesture in uiView.gestureRecognizers ?? [] {
+            if gesture is UILongPressGestureRecognizer || (gesture as? UITapGestureRecognizer)?.numberOfTapsRequired == 2 {
+                gesture.isEnabled = landscape
+            }
+        }
     }
 
     @MainActor
@@ -368,7 +375,7 @@ struct PlayerGestureSurface: UIViewRepresentable {
             guard gesture.state == .ended else { return }
             let translation = gesture.translation(in: gesture.view)
             let horizontal = abs(translation.x) > abs(translation.y)
-            guard !horizontal || !parent.verticalSwipesOnly else { return }
+            guard !horizontal || !parent.landscape else { return }
             let distance = horizontal ? translation.x : translation.y
             guard abs(distance) > 60 else { return }
             parent.onSwipe(distance < 0 ? 1 : -1)

@@ -29,7 +29,7 @@ enum PlayerTheme: String, CaseIterable, Identifiable {
 
     var accent: Color {
         switch self {
-        case .default: Color(red: 0.588, green: 0.773, blue: 1)
+        case .default: Color(red: 77.0 / 255, green: 163.0 / 255, blue: 1)
         case .blue: Color(red: 0.412, green: 0.718, blue: 1)
         case .green: Color(red: 0.427, green: 0.867, blue: 0.694)
         case .purple: Color(red: 0.769, green: 0.655, blue: 1)
@@ -42,14 +42,6 @@ enum PlayerTheme: String, CaseIterable, Identifiable {
     }
 }
 
-enum PlayerPalette {
-    static let page = Color(red: 0.051, green: 0.067, blue: 0.09)
-    static let panel = Color(red: 0.071, green: 0.086, blue: 0.114)
-    static let card = Color(red: 0.11, green: 0.133, blue: 0.169)
-    static let active = Color(red: 0.141, green: 0.302, blue: 0.639).opacity(0.34)
-    static let divider = Color.white.opacity(0.08)
-}
-
 @MainActor
 private struct PlayerScreen: View {
     private enum Panel: Equatable {
@@ -60,7 +52,7 @@ private struct PlayerScreen: View {
     @StateObject private var player: LivePlayer
     @Environment(\.scenePhase) private var scenePhase
     @State private var panel: Panel?
-    @State private var controlsVisible = true
+    @State private var controlsVisible = false
     @State private var controlsRevision = 0
     @State private var queuedChannel: Channel?
 
@@ -76,35 +68,33 @@ private struct PlayerScreen: View {
         GeometryReader { geometry in
             let size = geometry.size
             let safe = geometry.safeAreaInsets
-            let landscape = size.width > size.height
-            let videoWidth = landscape ? size.width + safe.leading + safe.trailing : size.width
-            let videoHeight = landscape ? size.height + safe.top + safe.bottom : min(size.width * 9 / 16, size.height)
+            let screenWidth = size.width + safe.leading + safe.trailing
+            let screenHeight = size.height + safe.top + safe.bottom
+            let landscape = screenWidth > screenHeight
+            let videoHeight = landscape ? screenHeight : min(size.width * 9 / 16, size.height)
+            let centeredTop = max(0, (screenHeight - videoHeight) / 2 - safe.top)
+            let videoAtTop = panel == .channels || panel == .information
+            let video = CGRect(x: landscape ? -safe.leading : 0,
+                               y: landscape ? -safe.top : (videoAtTop ? 0 : centeredTop),
+                               width: landscape ? screenWidth : size.width, height: videoHeight)
 
             ZStack(alignment: .top) {
-                (landscape ? Color.black : PlayerPalette.page).ignoresSafeArea()
+                Color.black.ignoresSafeArea()
 
                 if let channel = library.channel {
-                    videoStage(landscape: landscape)
-                        .frame(width: videoWidth, height: videoHeight)
-                        .position(x: videoWidth / 2 - (landscape ? safe.leading : 0),
-                                  y: videoHeight / 2 - (landscape ? safe.top : 0))
+                    playbackStage(video: video, gestureArea: landscape ? video : CGRect(origin: .zero, size: size),
+                                  landscape: landscape)
                         .allowsHitTesting(panel != .settings)
+                        .accessibilityHidden(panel == .settings)
 
                     if landscape {
                         landscapeOverlay(channel, width: size.width)
                     } else {
-                        VStack(spacing: 0) {
-                            if let panel {
-                                playerPanel(panel, landscape: false)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                                    .background(PlayerPalette.panel)
-                                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                            } else if controlsVisible {
-                                controls(channel)
-                                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                            }
-                        }
-                        .padding(.top, videoHeight)
+                        let resolution = player.resolution
+                        let pictureHeight = resolution.width > 0 && resolution.height > 0
+                            ? min(videoHeight, size.width * resolution.height / resolution.width) : videoHeight
+                        let pictureBottom = centeredTop + (videoHeight + pictureHeight) / 2
+                        portraitOverlay(channel, videoHeight: videoHeight, pictureBottom: pictureBottom)
                     }
 
                     if panel == nil && player.audioUnavailable {
@@ -124,10 +114,10 @@ private struct PlayerScreen: View {
                         .accessibilityHidden(panel == .settings)
                 }
 
-                if panel == .settings && (landscape || library.channel == nil) {
+                if panel == .settings {
                     playerPanel(.settings, landscape: landscape)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .transition(landscape ? .move(edge: .trailing) : .opacity)
+                        .transition(.move(edge: landscape ? .trailing : .bottom))
                         .zIndex(1)
                 }
             }
@@ -136,6 +126,14 @@ private struct PlayerScreen: View {
             .statusBarHidden(landscape)
             .persistentSystemOverlays(landscape ? .hidden : .visible)
             .animation(.easeInOut(duration: 0.18), value: panel)
+            .animation(landscape ? nil : .easeInOut(duration: 0.18), value: controlsVisible)
+            .onChange(of: library.channel?.playbackURL) { url in
+                if scenePhase != .background { player.select(url) }
+                if landscape { showControls() }
+            }
+            .onChange(of: player.status) { status in
+                if landscape, case .failed = status { showControls() }
+            }
             .task(id: controlsVisible && panel == nil ? controlsRevision : nil) {
                 guard controlsVisible, panel == nil else { return }
                 do { try await Task.sleep(for: .seconds(landscape ? 6 : 5)) } catch { return }
@@ -159,18 +157,11 @@ private struct PlayerScreen: View {
             }
         }
         .onChange(of: library.activeSourceID) { _ in queuedChannel = nil }
-        .onChange(of: library.channel?.playbackURL) { url in
-            if scenePhase != .background { player.select(url) }
-            showControls()
-        }
         .onChange(of: library.streamHeaders) { headers in
             player.updateRequestHeaders(headers)
             if scenePhase != .background {
                 player.select(library.channel?.playbackURL, retry: library.channel != nil)
             }
-        }
-        .onChange(of: player.status) { status in
-            if case .failed = status { showControls() }
         }
         .onChange(of: scenePhase) { phase in
             if phase == .background {
@@ -218,76 +209,112 @@ private struct PlayerScreen: View {
         }
     }
 
-    private func videoStage(landscape: Bool) -> some View {
+    @ViewBuilder
+    private func portraitOverlay(_ channel: Channel, videoHeight: CGFloat, pictureBottom: CGFloat) -> some View {
+        switch panel {
+        case .channels:
+            PortraitSheet(label: "关闭频道列表", close: { panel = nil }) {
+                playerPanel(.channels, landscape: false)
+            }
+            .transition(.move(edge: .bottom))
+            .padding(.top, videoHeight)
+        case .information:
+            PortraitSheet(label: "关闭播放信息", close: { panel = nil }) {
+                playerPanel(.information, landscape: false)
+            }
+            .transition(.move(edge: .bottom))
+            .padding(.top, videoHeight)
+        case nil where controlsVisible:
+            PortraitSheet(label: "隐藏播放控制", close: { controlsVisible = false }) {
+                portraitControls(channel)
+            }
+            .transition(.move(edge: .bottom))
+            .padding(.top, pictureBottom)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func playbackStage(video: CGRect, gestureArea: CGRect, landscape: Bool) -> some View {
         ZStack {
             VideoSurface(player: player)
+                .frame(width: video.width, height: video.height)
+                .position(x: video.midX, y: video.midY)
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
             PlayerGestureSurface(
-                verticalSwipesOnly: landscape,
-                onTap: { tapVideo(landscape: landscape) },
+                landscape: landscape,
+                onTap: tapPlayer,
                 onDoubleTap: {
-                    guard landscape, panel == nil || panel == .channels else { return }
-                    togglePanel(.channels, landscape: landscape)
+                    guard panel == nil || panel == .channels else { return }
+                    togglePanel(.channels)
                 },
                 onLongPress: {
                     guard panel == nil || panel == .information else { return }
-                    togglePanel(.information, landscape: landscape)
+                    togglePanel(.information)
                 },
-                onSwipe: step
+                onSwipe: { step($0, landscape: landscape) }
             )
+            .frame(width: gestureArea.width, height: gestureArea.height)
+            .position(x: gestureArea.midX, y: gestureArea.midY)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(controlsVisible ? "隐藏播放控制" : "显示播放控制")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { tapVideo(landscape: landscape) }
-            .accessibilityAction(named: Text("上一频道")) { step(-1) }
-            .accessibilityAction(named: Text("下一频道")) { step(1) }
+            .accessibilityAction { tapPlayer() }
+            .accessibilityAction(named: Text("上一频道")) { step(-1, landscape: landscape) }
+            .accessibilityAction(named: Text("下一频道")) { step(1, landscape: landscape) }
+            .accessibilityHidden(panel != nil)
 
-            switch player.status {
-            case .connecting:
-                ProgressView("正在连接直播…")
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 13)
-                    .background(.black.opacity(0.79), in: RoundedRectangle(cornerRadius: 11))
-                    .allowsHitTesting(false)
-            case .failed(let message):
-                VStack(spacing: 10) {
-                    Text(message)
-                        .font(.system(size: 13))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(5)
-                    Button(action: retry) {
-                        Label("重试当前频道", systemImage: "arrow.clockwise")
-                            .font(.system(size: 13, weight: .semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                .padding(14)
-                .background(.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 10))
-                .padding(18)
-            case .idle, .playing:
-                EmptyView()
-            }
+            playbackStatus(landscape: landscape)
+                .frame(width: video.width, height: video.height)
+                .position(x: video.midX, y: video.midY)
         }
-        .background(.black)
-        .clipped()
-        .accessibilityHidden(panel != nil)
     }
 
-    private func tapVideo(landscape: Bool) {
-        guard panel != .settings else { return }
+    @ViewBuilder
+    private func playbackStatus(landscape: Bool) -> some View {
+        switch player.status {
+        case .connecting:
+            ProgressView("正在连接直播…")
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+                .background(.black.opacity(0.79), in: RoundedRectangle(cornerRadius: 11))
+                .allowsHitTesting(false)
+        case .failed(let message):
+            VStack(spacing: 10) {
+                Text(message)
+                    .font(.system(size: 13))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(5)
+                Button { retry(landscape: landscape) } label: {
+                    Label("重试当前频道", systemImage: "arrow.clockwise")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(14)
+            .background(.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 10))
+            .padding(18)
+        case .idle, .playing:
+            EmptyView()
+        }
+    }
+
+    private func tapPlayer() {
+        if panel == .settings { return }
         if panel != nil {
             panel = nil
-            if !landscape { showControls() }
+        } else if controlsVisible {
+            controlsVisible = false
         } else {
-            controlsVisible.toggle()
-            controlsRevision += 1
+            showControls()
         }
     }
 
     private func landscapeControls(_ channel: Channel, width: CGFloat) -> some View {
         HStack(spacing: 12) {
-            LandscapeChannelLogo(channel: channel, width: 64)
+            ChannelLogoView(channel: channel, width: 64)
             TimelineView(.periodic(from: .now, by: 30)) { timeline in
                 let current = library.programmes(for: channel).last { $0.isOnAir(at: timeline.date) }
                 VStack(alignment: .leading, spacing: 3) {
@@ -305,11 +332,11 @@ private struct PlayerScreen: View {
                             .frame(maxWidth: 88, alignment: .leading)
                     }
                     if let current {
-                        Text("正在播  \(current.start.formatted(LandscapePalette.clock)) · \(current.title)")
+                        Text("正在播  \(current.start.formatted(programmeClock)) · \(current.title)")
                     } else {
                         Text(library.guideIsLoading ? "节目单加载中…" : "暂无在播节目")
                     }
-                    Text(landscapeMetrics)
+                    Text(playbackMetrics)
                         .foregroundStyle(LandscapePalette.secondary)
                         .monospacedDigit()
                 }
@@ -334,7 +361,7 @@ private struct PlayerScreen: View {
         }
     }
 
-    private var landscapeMetrics: String {
+    private var playbackMetrics: String {
         guard player.status == .playing else { return statusText }
         var values: [String] = []
         if player.frameRate > 0 { values.append(String(format: "%.0f fps", player.frameRate)) }
@@ -344,85 +371,71 @@ private struct PlayerScreen: View {
         return values.isEmpty ? "等待格式信息…" : values.joined(separator: " · ")
     }
 
-    private func controls(_ channel: Channel) -> some View {
-        let current = library.programmes(for: channel).last { $0.isOnAir(at: .now) }
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 11) {
-                channelLogo(channel, size: 50)
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(String(format: "%03d", channel.number))
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(theme.accent)
-                        Text(channel.name)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(channel.group)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.56))
-                            .lineLimit(1)
-                    }
-                    if let current {
-                        HStack(spacing: 6) {
-                            Text("正在播")
-                                .foregroundStyle(theme.landscapeAccent)
-                            Text(current.title)
-                                .foregroundStyle(.white.opacity(0.82))
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            if current.end != nil {
-                                Text(current.start, style: .time)
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.6))
+    private func portraitControls(_ channel: Channel) -> some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    ChannelLogoView(channel: channel, width: 90)
+                    TimelineView(.periodic(from: .now, by: 30)) { timeline in
+                        let current = library.programmes(for: channel).last { $0.isOnAir(at: timeline.date) }
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text(channel.number, format: .number.grouping(.never))
+                                    .monospacedDigit()
+                                    .fixedSize()
+                                Text(channel.name)
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .layoutPriority(1)
+                                Text(channel.group)
+                                    .frame(maxWidth: 112, alignment: .leading)
+                            }
+                            .frame(minHeight: 24)
+                            if let current {
+                                Text("正在播 \(current.start.formatted(programmeClock)) · \(current.title)")
+                            } else {
+                                Text(library.guideIsLoading ? "节目单加载中…" : "暂无在播节目")
                             }
                         }
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
+                        .foregroundStyle(PortraitPalette.dim)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    HStack(spacing: 7) {
-                        Label {
-                            Text(player.status == .playing ? "直播中" : statusText)
-                        } icon: {
-                            Image(systemName: player.status == .playing ? "circle.fill" : "dot.radiowaves.left.and.right")
-                                .foregroundStyle(player.status == .playing ? .red : theme.accent)
-                        }
-                        if player.resolution.width > 0 {
-                            Text("· \(Int(player.resolution.width)) × \(Int(player.resolution.height))")
-                        }
-                        if player.frameRate > 0 { Text("· \(Int(player.frameRate.rounded())) fps") }
-                        if player.bitrate > 0 { Text("· \(String(format: "%.1f", player.bitrate / 1_000_000)) Mbps") }
-                    }
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.63))
                 }
-                Spacer(minLength: 8)
-            }
 
-            actionButtons(channel, landscape: false)
+                Text(playbackMetrics)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(PortraitPalette.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(minHeight: 16, alignment: .leading)
+
+                actionButtons(channel, landscape: false)
+                    .padding(.top, 4)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 20)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
-        .foregroundStyle(.white)
-        .background(PlayerPalette.panel)
+        .padding(.top, 26)
     }
 
     private func actionButtons(_ channel: Channel, landscape: Bool) -> some View {
         let favorite = library.favorites.contains(channel.url)
         return HStack(spacing: landscape ? 4 : 7) {
-            action("频道", icon: landscape ? "list.bullet" : "list.bullet.rectangle", landscape: landscape) {
-                togglePanel(.channels, landscape: landscape)
+            action("频道", icon: "list.bullet", landscape: landscape) {
+                togglePanel(.channels)
             }
-            action(favorite && !landscape ? "已收藏" : "收藏", icon: favorite ? "heart.fill" : "heart",
+            action("收藏", icon: favorite ? "heart.fill" : "heart",
                    isSelected: favorite, landscape: landscape) {
                 library.toggleFavorite(channel)
                 showControls()
             }
-            action("信息", icon: landscape ? "info.circle.fill" : "info.circle", landscape: landscape) {
-                togglePanel(.information, landscape: landscape)
+            action("信息", icon: "info.circle.fill", landscape: landscape) {
+                togglePanel(.information)
             }
-            action("设置", icon: landscape ? "gearshape.fill" : "gearshape", landscape: landscape) {
-                togglePanel(.settings, landscape: landscape)
+            action("设置", icon: "gearshape.fill", landscape: landscape) {
+                togglePanel(.settings)
             }
         }
     }
@@ -436,12 +449,11 @@ private struct PlayerScreen: View {
                     .font(.system(size: landscape ? 20 : 18, weight: .medium))
                     .frame(height: 22)
                 Text(title)
-                    .font(.system(size: landscape ? 12 : 10, weight: isSelected && !landscape ? .semibold : .regular))
+                    .font(.system(size: 12))
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, minHeight: landscape ? 48 : 42)
-            .foregroundStyle(isSelected ? accent : (landscape ? LandscapePalette.text : .white.opacity(0.76)))
-            .background(isSelected && !landscape ? PlayerPalette.active : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .frame(maxWidth: .infinity, minHeight: landscape ? 48 : 44)
+            .foregroundStyle(isSelected ? accent : (landscape ? LandscapePalette.text : PortraitPalette.dim))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -453,7 +465,8 @@ private struct PlayerScreen: View {
     private func playerPanel(_ panel: Panel, landscape: Bool) -> some View {
         switch panel {
         case .channels:
-            ChannelScreen(library: library, select: tune, isPresented: panelBinding(.channels), landscape: landscape)
+            ChannelScreen(library: library, select: { tune($0, landscape: landscape) },
+                          isPresented: panelBinding(.channels), landscape: landscape)
         case .settings:
             SettingsScreen(library: library, isPresented: panelBinding(.settings), landscape: landscape)
         case .information:
@@ -497,24 +510,6 @@ private struct PlayerScreen: View {
         .padding(24)
     }
 
-    private func channelLogo(_ channel: Channel, size: CGFloat) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 9).fill(PlayerPalette.card)
-            if let logo = channel.logo {
-                ChannelLogoImage(url: logo) {
-                    Image(systemName: "tv").foregroundStyle(.secondary)
-                }
-                .padding(4)
-            } else {
-                Text(String(channel.name.prefix(1)))
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle(theme.accent)
-            }
-        }
-        .frame(width: size, height: size * 0.66)
-        .accessibilityHidden(true)
-    }
-
     private var statusText: String {
         switch player.status {
         case .idle: "正在载入频道…"
@@ -524,10 +519,10 @@ private struct PlayerScreen: View {
         }
     }
 
-    private func togglePanel(_ target: Panel, landscape: Bool) {
+    private func togglePanel(_ target: Panel) {
         if target == .channels || target == .settings { queuedChannel = nil }
+        controlsVisible = false
         panel = panel == target ? nil : target
-        if landscape { controlsVisible = false } else { showControls() }
     }
 
     private func showControls() {
@@ -535,7 +530,7 @@ private struct PlayerScreen: View {
         controlsRevision += 1
     }
 
-    private func step(_ offset: Int) {
+    private func step(_ offset: Int, landscape: Bool) {
         guard panel == nil else { return }
         let channels = library.channels
         guard !channels.isEmpty else {
@@ -546,21 +541,21 @@ private struct PlayerScreen: View {
         let index = starting.flatMap { current in channels.firstIndex { $0.id == current.id } } ?? 0
         let next = (index + offset + channels.count) % channels.count
         queuedChannel = channels[next]
-        showControls()
+        if landscape { showControls() } else { controlsVisible = false }
     }
 
-    private func tune(_ channel: Channel) {
+    private func tune(_ channel: Channel, landscape: Bool) {
         let retryCurrent = library.channel?.id == channel.id
         queuedChannel = nil
         library.tune(channel)
-        if retryCurrent { retry() }
-        showControls()
+        if retryCurrent { retry(landscape: landscape) }
+        if landscape { showControls() }
     }
 
-    private func retry() {
+    private func retry(landscape: Bool) {
         guard scenePhase != .background else { return }
         player.updateRequestHeaders(library.streamHeaders)
         player.select(library.channel?.playbackURL, retry: true)
-        showControls()
+        if landscape { showControls() }
     }
 }

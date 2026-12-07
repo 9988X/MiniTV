@@ -34,7 +34,7 @@ xcodebuild -project MiniTV.xcodeproj -scheme MiniTV \
 
 ## 用 GitHub Actions 打包 IPA
 
-在仓库的 **Actions → Build IPA → Run workflow** 中选择 `ios` 分支并运行。构建成功后，在该次运行的 **Artifacts** 中下载 `MiniTV.ipa`。
+在仓库的 **Actions → Build IPA → Run workflow** 中选择 `ios` 分支并运行。构建成功后，在该次运行的 **Artifacts** 中下载 `MiniTV-<版本号>.ipa`。
 
 每次启动新的打包运行，应用版本和构建号各加 1。应用版本按三段十进制进位，例如 `1.2.9 → 1.3.0`、`1.9.9 → 2.0.0`。失败或取消的运行也会占用编号，重跑同一次运行沿用已分配的版本。
 

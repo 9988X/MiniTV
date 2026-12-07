@@ -35,18 +35,19 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$info_plist")" = "$app_version"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info_plist")" = "$build_number"
           printf 'MiniTV %s (build %s)\n' "$app_version" "$build_number"
+          printf 'IPA_PATH=%s/MiniTV-%s.ipa\n' "$RUNNER_TEMP" "$app_version" >> "$GITHUB_ENV"
 
       - name: Package IPA
         run: |
           mkdir -p "$RUNNER_TEMP/Payload"
           ditto "$RUNNER_TEMP/MiniTVBuild/Build/Products/Release-iphoneos/MiniTV.app" \
             "$RUNNER_TEMP/Payload/MiniTV.app"
-          ditto -c -k --keepParent "$RUNNER_TEMP/Payload" "$RUNNER_TEMP/MiniTV.ipa"
-          unzip -tq "$RUNNER_TEMP/MiniTV.ipa"
+          ditto -c -k --keepParent "$RUNNER_TEMP/Payload" "$IPA_PATH"
+          unzip -tq "$IPA_PATH"
 
       - name: Upload IPA
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: ${{ runner.temp }}/MiniTV.ipa
+          path: ${{ env.IPA_PATH }}
           archive: false
           if-no-files-found: error

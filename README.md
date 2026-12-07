@@ -32,6 +32,12 @@ xcodebuild -project MiniTV.xcodeproj -scheme MiniTV \
 
 访问家庭或运营商局域网的直播源时允许 iOS 的局域网权限。UDP/RTP 组播还需要 Apple 批准的 `com.apple.developer.networking.multicast` entitlement 和相应的签名配置。
 
+## 用 GitHub Actions 打包 IPA
+
+在仓库的 **Actions → Build IPA → Run workflow** 中选择 `ios` 分支并运行。构建成功后，在该次运行的 **Artifacts** 中下载 `MiniTV.ipa`。
+
+产物是适用于 iOS 16 及以上的未签名真机包，安装前需要签名。
+
 ## 运行核心测试
 
 核心测试可在 macOS 或 Linux 上使用 Swift 5.9 及以上版本运行。Windows 可通过 WSL 运行。Linux 环境还需要 zlib 开发头文件（Ubuntu 上为 `zlib1g-dev`）。从仓库根目录运行以下命令。
@@ -40,6 +46,6 @@ xcodebuild -project MiniTV.xcodeproj -scheme MiniTV \
 swift test --package-path Core
 ```
 
-测试覆盖直播列表、XMLTV 节目单、RTSP 响应、RTP 解包、丢包恢复，以及 H.264/AAC 和 HEVC/MP2 两组 MPEG-TS 样流。生成 IPA、运行 iOS 模拟器和连接真机调试需要 macOS 上的 Xcode。4K HEVC、1080i、MP2 实际播放和运营商 RTSP 线路仍需在 iPhone 或 iPad 上验收。
+测试覆盖直播列表、XMLTV 节目单、RTSP 响应、RTP 解包、丢包恢复，以及 H.264/AAC 和 HEVC/MP2 两组 MPEG-TS 样流。运行 iOS 模拟器和连接真机调试需要 macOS 上的 Xcode。4K HEVC、1080i、MP2 实际播放和运营商 RTSP 线路仍需在 iPhone 或 iPad 上验收。
 
 MP2 解码器引用的第三方量化与合成表声明见 [MP2-LICENSE.txt](MiniTV/MP2-LICENSE.txt)。

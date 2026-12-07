@@ -20,7 +20,6 @@ struct ChannelScreen: View {
     @ObservedObject var library: LiveLibrary
     let select: (Channel) -> Void
     @Binding var isPresented: Bool
-    @Environment(\.tint) private var tint
     @State private var filter: Filter = .all
     @State private var query = ""
 
@@ -117,7 +116,7 @@ struct ChannelScreen: View {
                 .padding(.horizontal, 10)
                 .background(filter == value ? PlayerPalette.active : .clear,
                             in: RoundedRectangle(cornerRadius: 8))
-                .foregroundStyle(filter == value ? (tint ?? PlayerPalette.accent) : Color.white.opacity(0.72))
+                .foregroundStyle(filter == value ? AnyShapeStyle(.tint) : AnyShapeStyle(Color.white.opacity(0.72)))
         }
         .buttonStyle(.plain)
     }
@@ -148,7 +147,7 @@ struct ChannelScreen: View {
                         HStack(spacing: 7) {
                             Text(String(format: "%03d", channel.number))
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .foregroundStyle(tint ?? PlayerPalette.accent)
+                                .foregroundStyle(.tint)
                             Text(channel.name)
                                 .font(.system(size: 14, weight: library.channel?.id == channel.id ? .semibold : .regular))
                                 .foregroundStyle(.white)
@@ -157,7 +156,7 @@ struct ChannelScreen: View {
                             if library.favorites.contains(channel.url) {
                                 Image(systemName: "heart.fill")
                                     .font(.system(size: 11))
-                                    .foregroundStyle(tint ?? PlayerPalette.accent)
+                                    .foregroundStyle(.tint)
                             }
                         }
                         HStack(spacing: 5) {
@@ -170,7 +169,7 @@ struct ChannelScreen: View {
                     if library.channel?.id == channel.id {
                         Image(systemName: "speaker.wave.2.fill")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(tint ?? PlayerPalette.accent)
+                            .foregroundStyle(.tint)
                             .accessibilityLabel("正在播放")
                     }
                 }
@@ -184,7 +183,7 @@ struct ChannelScreen: View {
                             GeometryReader { geometry in
                                 ZStack(alignment: .leading) {
                                     Capsule().fill(Color.white.opacity(0.11))
-                                    Capsule().fill(tint ?? PlayerPalette.accent)
+                                    Capsule().fill(.tint)
                                         .frame(width: geometry.size.width * progress)
                                 }
                             }
@@ -195,7 +194,7 @@ struct ChannelScreen: View {
                         HStack(spacing: 7) {
                             Text(programme.start, format: .dateTime.hour().minute())
                                 .font(.system(size: 9, design: .monospaced))
-                                .foregroundStyle(tint ?? PlayerPalette.accent)
+                                .foregroundStyle(.tint)
                             Text(programme.title)
                                 .font(.system(size: 10))
                                 .foregroundStyle(.white.opacity(0.62))
@@ -233,7 +232,7 @@ struct ChannelScreen: View {
             } else {
                 Text(String(channel.name.prefix(1)))
                     .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(tint ?? PlayerPalette.accent)
+                    .foregroundStyle(.tint)
             }
         }
         .frame(width: 40, height: 32)
@@ -453,7 +452,6 @@ struct PlaybackDetails: View {
     @ObservedObject var player: LivePlayer
     @Binding var isPresented: Bool
     var landscape: Bool
-    @Environment(\.tint) private var tint
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { timeline in
@@ -485,7 +483,7 @@ struct PlaybackDetails: View {
                     detailCell("解码", player.status == .playing ? player.decoder : statusLabel)
                     detailCell("传输", library.channel?.playbackURL.scheme?.uppercased() ?? "—")
                     detailCell("音频", player.audioUnavailable ? "\(player.audioCodec) · 不可用" : player.audioCodec)
-                    detailCell("时长", clockLabel(player.playedSeconds))
+                    detailCell("时长", Duration.seconds(player.playedSeconds).formatted(.time(pattern: .hourMinuteSecond)))
                     detailCell("解码器", player.status == .playing ? "iOS 系统媒体" : "—")
                     detailCell("起播", player.firstFrameMilliseconds >= 0 ? "\(player.firstFrameMilliseconds) ms" : "—")
                     detailCell("缓冲", player.status == .playing ? String(format: "%.1f s", player.bufferDuration) : "—")
@@ -543,7 +541,7 @@ struct PlaybackDetails: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Image(systemName: "dot.radiowaves.left.and.right")
-                    .foregroundStyle(tint ?? PlayerPalette.accent)
+                    .foregroundStyle(.tint)
                 Text("节目")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
@@ -572,7 +570,7 @@ struct PlaybackDetails: View {
         HStack(alignment: .top, spacing: 8) {
             Text(kind)
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(tint ?? PlayerPalette.accent)
+                .foregroundStyle(.tint)
                 .frame(width: 40, alignment: .leading)
             Text(date, format: .dateTime.hour().minute())
                 .font(.system(size: 10, design: .monospaced))

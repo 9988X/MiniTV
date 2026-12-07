@@ -46,7 +46,6 @@ enum PlayerPalette {
     static let page = Color(red: 0.051, green: 0.067, blue: 0.09)
     static let panel = Color(red: 0.071, green: 0.086, blue: 0.114)
     static let card = Color(red: 0.11, green: 0.133, blue: 0.169)
-    static let accent = Color(red: 0.588, green: 0.773, blue: 1)
     static let active = Color(red: 0.141, green: 0.302, blue: 0.639).opacity(0.34)
     static let divider = Color.white.opacity(0.08)
 }

@@ -133,13 +133,13 @@ final class LivePlayer: ObservableObject {
                 bitrate = Double(dataRate)
             }
             if let formats = try? await tracks[0].load(.formatDescriptions),
-               let format = formats.first as? CMFormatDescription, generation == current {
+               let format = formats.first, generation == current {
                 videoCodec = Self.codecName(format, video: true)
             }
             if let audioTracks = try? await asset.loadTracks(withMediaType: .audio),
                let audioTrack = audioTracks.first,
                let formats = try? await audioTrack.load(.formatDescriptions),
-               let format = formats.first as? CMFormatDescription, generation == current {
+               let format = formats.first, generation == current {
                 audioCodec = Self.codecName(format, video: false)
             }
             if let currentItem = avPlayer.currentItem {

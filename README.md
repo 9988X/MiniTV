@@ -28,7 +28,13 @@ MiniTV 是适配 Android TV、手机和平板的 IPTV 客户端，支持 Android
 
 ## 构建
 
-在 GitHub Actions 的 **Build APK** 页面点击 **Run workflow**，使用默认的 `ios` 工作流入口。工作流从 `android` 分支构建 Release APK。完成后，在运行详情的 **Artifacts** 中下载 `MiniTV-<版本号>.apk`。
+在仓库目录中通过 GitHub CLI 触发 `android` 分支的 **Build APK** 工作流。
+
+```bash
+gh workflow run build-apk.yml --ref android
+```
+
+构建完成后，在 GitHub Actions 运行详情的 **Artifacts** 中下载 `MiniTV-<版本号>.apk`。
 
 每次新运行将 `versionName` 和 `versionCode` 各加 1。首次为 `1.4.1`（`versionCode` 28），版本号按十进制进位，例如 `1.4.9` → `1.5.0`、`1.9.9` → `2.0.0`。重新运行同一条记录沿用该次版本号。
 

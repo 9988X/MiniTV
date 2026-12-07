@@ -1,7 +1,24 @@
 import AVFoundation
+import AudioToolbox
 import MiniTVCore
 import SwiftUI
 import UIKit
+
+func audioTrackLabel(codec: AudioFormatID, channels: Int, sampleRate: Double) -> String {
+    let name: String
+    switch codec {
+    case kAudioFormatMPEG4AAC: name = "AAC"
+    case kAudioFormatMPEGLayer1: name = "MP1"
+    case kAudioFormatMPEGLayer2: name = "MP2"
+    case kAudioFormatMPEGLayer3: name = "MP3"
+    case kAudioFormatLinearPCM: name = "PCM"
+    default: name = "音频"
+    }
+    let channelLabel = channels > 0 ? " \(channels)ch" : ""
+    guard sampleRate.isFinite, sampleRate > 0 else { return name + channelLabel }
+    let kilohertz = (sampleRate / 1000).formatted(.number.precision(.fractionLength(0...2)))
+    return "\(name)\(channelLabel) · \(kilohertz) kHz"
+}
 
 @MainActor
 final class LivePlayer: ObservableObject {
@@ -76,7 +93,6 @@ final class LivePlayer: ObservableObject {
         status = .connecting
         startedAt = ProcessInfo.processInfo.systemUptime
         firstFrameMilliseconds = -1
-        decoder = LiveStreamInput.isNativeAsset(url) ? "AVFoundation" : "VideoToolbox"
         if !hasAudioSession {
             let audio = AVAudioSession.sharedInstance()
             try? audio.setCategory(.playback)
@@ -85,6 +101,7 @@ final class LivePlayer: ObservableObject {
         if LiveStreamInput.isNativeAsset(url) {
             startAVPlayer(url, generation: current)
         } else {
+            decoder = "AVSampleBufferDisplayLayer"
             let player = NativeTSPlayer(surface: surface, userAgent: userAgent, referer: referer) { [weak self] event in
                 guard let self, generation == current else { return }
                 switch event {
@@ -114,6 +131,7 @@ final class LivePlayer: ObservableObject {
     }
 
     private func startAVPlayer(_ url: URL, generation current: Int) {
+        decoder = "AVPlayer"
         let layer = AVPlayerLayer(player: avPlayer)
         layer.videoGravity = .resizeAspect
         surface?.show(layer)
@@ -134,17 +152,18 @@ final class LivePlayer: ObservableObject {
             }
             if let formats = try? await tracks[0].load(.formatDescriptions),
                let format = formats.first, generation == current {
-                videoCodec = Self.codecName(format, video: true)
+                videoCodec = Self.videoCodecName(format)
             }
             if let audioTracks = try? await asset.loadTracks(withMediaType: .audio),
                let audioTrack = audioTracks.first,
                let formats = try? await audioTrack.load(.formatDescriptions),
                let format = formats.first, generation == current {
-                audioCodec = Self.codecName(format, video: false)
+                let layout = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee
+                audioCodec = audioTrackLabel(codec: CMFormatDescriptionGetMediaSubType(format),
+                                             channels: Int(layout?.mChannelsPerFrame ?? 0),
+                                             sampleRate: layout?.mSampleRate ?? 0)
             }
-            if let currentItem = avPlayer.currentItem {
-                refreshAVMetrics(currentItem)
-            }
+            if generation == current { refreshAVMetrics(item) }
         }
         avPlayer.play()
         poll = Task { [weak self, weak item] in
@@ -173,42 +192,36 @@ final class LivePlayer: ObservableObject {
         }
     }
 
-    private static func codecName(_ format: CMFormatDescription, video: Bool) -> String {
-        let subtype = CMFormatDescriptionGetMediaSubType(format)
-        if video {
-            switch subtype {
-            case kCMVideoCodecType_H264: return "H.264"
-            case kCMVideoCodecType_HEVC: return "HEVC"
-            default: return "视频"
-            }
-        }
-        switch subtype {
-        case kAudioFormatMPEG4AAC: return "AAC"
-        case kAudioFormatMPEGLayer1: return "MP1"
-        case kAudioFormatMPEGLayer2: return "MP2"
-        case kAudioFormatMPEGLayer3: return "MP3"
-        default: return "音频"
+    private static func videoCodecName(_ format: CMFormatDescription) -> String {
+        switch CMFormatDescriptionGetMediaSubType(format) {
+        case kCMVideoCodecType_H264: return "H.264"
+        case kCMVideoCodecType_HEVC: return "HEVC"
+        default: return "视频"
         }
     }
 
     private func refreshAVMetrics(_ item: AVPlayerItem) {
-        playedSeconds = item.currentTime().seconds.isFinite ? max(0, item.currentTime().seconds) : 0
-        bufferDuration = CMTimeGetSeconds(item.loadedTimeRanges.last?.timeRangeValue.end ?? .zero) - playedSeconds
-        bufferDuration = max(0, bufferDuration)
+        let time = item.currentTime()
+        let bufferedRange = item.loadedTimeRanges.lazy.map(\.timeRangeValue)
+            .first { $0.start <= time && time < $0.end }
+        let remaining = bufferedRange.map { CMTimeGetSeconds($0.end - time) } ?? 0
+        bufferDuration = remaining.isFinite ? max(0, remaining) : 0
         if let event = item.accessLog()?.events.last {
-            droppedFrames = max(0, Int(event.numberOfDroppedVideoFrames))
-            if event.observedBitrate.isFinite && event.observedBitrate > 0 { bitrate = event.observedBitrate }
+            let drops = Int(event.numberOfDroppedVideoFrames)
+            if drops >= 0 { droppedFrames = drops }
+            if event.indicatedBitrate.isFinite && event.indicatedBitrate > 0 { bitrate = event.indicatedBitrate }
         }
     }
 
     private func playing(size: CGSize) {
         if resolution != size { resolution = size }
-        playedSeconds = ProcessInfo.processInfo.systemUptime - startedAt
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
         if status != .playing {
-            firstFrameMilliseconds = Int(playedSeconds * 1000)
+            firstFrameMilliseconds = Int(elapsed * 1000)
             firstFrameTimeout?.cancel()
             status = .playing
         }
+        playedSeconds = max(0, elapsed - Double(firstFrameMilliseconds) / 1000)
     }
 
     private func fail(_ message: String) {
@@ -292,6 +305,7 @@ struct VideoSurface: UIViewRepresentable {
 
 @MainActor
 struct PlayerGestureSurface: UIViewRepresentable {
+    let verticalSwipesOnly: Bool
     var onTap: () -> Void
     var onDoubleTap: () -> Void
     var onLongPress: () -> Void
@@ -311,7 +325,6 @@ struct PlayerGestureSurface: UIViewRepresentable {
                                                action: #selector(Coordinator.didDoubleTap))
         doubleTap.numberOfTapsRequired = 2
         doubleTap.delegate = context.coordinator
-        singleTap.delegate = context.coordinator
         singleTap.require(toFail: doubleTap)
         view.addGestureRecognizer(doubleTap)
         let longPress = UILongPressGestureRecognizer(target: context.coordinator,
@@ -355,8 +368,9 @@ struct PlayerGestureSurface: UIViewRepresentable {
             guard gesture.state == .ended else { return }
             let translation = gesture.translation(in: gesture.view)
             let horizontal = abs(translation.x) > abs(translation.y)
+            guard !horizontal || !parent.verticalSwipesOnly else { return }
             let distance = horizontal ? translation.x : translation.y
-            guard abs(distance) >= 60 else { return }
+            guard abs(distance) > 60 else { return }
             parent.onSwipe(distance < 0 ? 1 : -1)
         }
     }

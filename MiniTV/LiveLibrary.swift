@@ -54,7 +54,9 @@ final class LiveLibrary: ObservableObject {
         didSet { defaults.set(preferGuideName, forKey: "preferGuideName") }
     }
     @Published private var guideRevision = 0
-    @Published private var loadedGuide: (url: URL, guide: ProgrammeGuide)?
+    @Published private var clearedGuideURL: URL?
+    @Published private var loadingGuide: GuideRequest?
+    @Published private var loadedGuide: (url: URL, guide: ProgrammeGuide, updatedAt: Date)?
     @Published private var failedGuide: GuideRequest?
 
     private let storage = SourceStorage()
@@ -80,12 +82,50 @@ final class LiveLibrary: ObservableObject {
         return url.map { GuideRequest(url: $0, revision: guideRevision) }
     }
 
+    var guideLoadRequest: GuideRequest? {
+        guard let request = guideRequest, request.url != clearedGuideURL else { return nil }
+        return request
+    }
+
+    private var activeGuide: ProgrammeGuide? {
+        guard let loadedGuide, loadedGuide.url == guideRequest?.url else { return nil }
+        return loadedGuide.guide
+    }
+
+    var guideHasData: Bool { activeGuide != nil }
+
+    var guideIsLoading: Bool {
+        guard let request = guideLoadRequest else { return false }
+        return loadingGuide == request || (!guideHasData && failedGuide != request)
+    }
+
     var guideStatus: String {
         guard let request = guideRequest else { return "当前直播源没有节目单地址" }
+        if request.url == clearedGuideURL { return "等待更新节目单" }
         if failedGuide == request { return "节目单更新失败，可重试" }
-        if loadedGuide?.url == request.url { return "节目单已载入" }
-        return "正在加载节目单…"
+        if guideIsLoading { return "正在加载节目单…" }
+        return "节目单已载入"
     }
+
+    var guideUpdateLabel: String {
+        guard let loadedGuide, loadedGuide.url == guideRequest?.url, !guideIsLoading,
+              failedGuide != guideRequest else { return guideStatus }
+        return "上次更新 \(loadedGuide.updatedAt.formatted(Self.guideTimestamp))"
+    }
+
+    var guideCoverage: String {
+        guard let guide = activeGuide else { return "—" }
+        return "\(guide.channelCount) 个频道 · \(guide.programmeCount) 档节目"
+    }
+
+    var guideDateRange: String {
+        guard let range = activeGuide?.dateRange else { return "—" }
+        return "\(range.lowerBound.formatted(Self.guideTimestamp)) – \(range.upperBound.formatted(Self.guideTimestamp))"
+    }
+
+    private static let guideTimestamp = Date.VerbatimFormatStyle(
+        format: "\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+        locale: .autoupdatingCurrent, timeZone: .autoupdatingCurrent, calendar: .autoupdatingCurrent)
 
     func restore() async {
         guard !ready else { return }
@@ -136,8 +176,10 @@ final class LiveLibrary: ObservableObject {
     }
 
     func selectSource(_ id: UUID?) {
+        let previousGuideURL = guideRequest?.url
         let source = sources.first { $0.id == id } ?? sources.first
         activeSourceID = source?.id
+        if guideRequest?.url != previousGuideURL { clearedGuideURL = nil }
         defaults.set(source?.id.uuidString, forKey: "activeSource")
         guard let source else { channel = nil; return }
         let lastURL = defaults.string(forKey: "channel.\(source.id.uuidString)")
@@ -202,26 +244,42 @@ final class LiveLibrary: ObservableObject {
         refreshGuide()
     }
 
-    func refreshGuide() { guideRevision += 1 }
+    func refreshGuide() {
+        clearedGuideURL = nil
+        guideRevision += 1
+    }
+
+    func clearGuideCache() {
+        clearedGuideURL = guideRequest?.url
+        guideRevision += 1
+        loadedGuide = nil
+        failedGuide = nil
+    }
 
     func loadGuide(_ request: GuideRequest) async {
-        while !Task.isCancelled && guideRequest == request {
-            failedGuide = nil
-            do {
-                let schedule = try await ProgrammeGuide.load(from: request.url, headers: streamHeaders)
-                guard !Task.isCancelled, guideRequest == request else { return }
-                loadedGuide = (request.url, schedule)
-            } catch {
-                guard !Task.isCancelled, guideRequest == request else { return }
-                failedGuide = request
-            }
+        while !Task.isCancelled && guideLoadRequest == request {
+            await downloadGuide(request)
             let delay = failedGuide == request ? 900 : 6 * 3600
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
         }
     }
 
+    private func downloadGuide(_ request: GuideRequest) async {
+        let headers = streamHeaders
+        loadingGuide = request
+        failedGuide = nil
+        defer { if loadingGuide == request { loadingGuide = nil } }
+        do {
+            let guide = try await ProgrammeGuide.load(from: request.url, headers: headers)
+            guard !Task.isCancelled, guideLoadRequest == request else { return }
+            loadedGuide = (request.url, guide, .now)
+        } catch {
+            guard !Task.isCancelled, guideLoadRequest == request else { return }
+            failedGuide = request
+        }
+    }
+
     func programmes(for channel: Channel) -> [Programme] {
-        guard let loadedGuide, loadedGuide.url == guideRequest?.url else { return [] }
-        return loadedGuide.guide.schedule(for: channel, preferName: preferGuideName)
+        activeGuide?.schedule(for: channel, preferName: preferGuideName) ?? []
     }
 }

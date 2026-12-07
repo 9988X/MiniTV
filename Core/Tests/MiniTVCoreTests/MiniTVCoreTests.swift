@@ -100,6 +100,13 @@ final class MiniTVCoreTests: XCTestCase {
             </tv>
             """
         let guide = try ProgrammeGuide.parse(Data(xml.utf8))
+
+        XCTAssertEqual(guide.channelCount, 3)
+        XCTAssertEqual(guide.programmeCount, 4)
+        let range = try XCTUnwrap(guide.dateRange)
+        let dates = ISO8601DateFormatter()
+        XCTAssertEqual(range.lowerBound, dates.date(from: "2026-12-06T02:00:00Z"))
+        XCTAssertEqual(range.upperBound, dates.date(from: "2026-12-06T04:00:00Z"))
         let playlist = try Playlist.parse("""
             #EXTM3U
             #EXTINF:-1 tvg-id="007",CCTV-1 综合高清

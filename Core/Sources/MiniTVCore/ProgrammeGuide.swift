@@ -8,14 +8,33 @@ public struct Programme: Equatable, Sendable {
     public let start: Date
     public let end: Date?
 
+    public var effectiveEnd: Date { end ?? start.addingTimeInterval(3600) }
+
     public func isOnAir(at time: Date) -> Bool {
-        start <= time && time < (end ?? start.addingTimeInterval(3600))
+        start <= time && time < effectiveEnd
     }
 }
 
 public struct ProgrammeGuide: Sendable {
     private let schedules: [String: [Programme]]
     private let channelIDsByName: [String: String]
+
+    public var channelCount: Int { schedules.count }
+
+    public let programmeCount: Int
+    public let dateRange: ClosedRange<Date>?
+
+    private init(schedules: [String: [Programme]], channelIDsByName: [String: String]) {
+        self.schedules = schedules
+        self.channelIDsByName = channelIDsByName
+        programmeCount = schedules.values.reduce(0) { $0 + $1.count }
+        if let start = schedules.values.compactMap({ $0.first?.start }).min(),
+           let end = schedules.values.joined().lazy.map(\.effectiveEnd).max() {
+            dateRange = start...end
+        } else {
+            dateRange = nil
+        }
+    }
 
     public static func load(from url: URL, headers: [String: String] = [:]) async throws -> ProgrammeGuide {
         let document = try await IPTVDocument.load(from: url, limit: 32 * 1024 * 1024, headers: headers)

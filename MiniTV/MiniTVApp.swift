@@ -74,131 +74,91 @@ private struct PlayerScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let landscape = geometry.size.width > geometry.size.height
-            let videoHeight = min(geometry.size.width * 9 / 16, geometry.size.height)
+            let size = geometry.size
+            let safe = geometry.safeAreaInsets
+            let landscape = size.width > size.height
+            let videoWidth = landscape ? size.width + safe.leading + safe.trailing : size.width
+            let videoHeight = landscape ? size.height + safe.top + safe.bottom : min(size.width * 9 / 16, size.height)
 
-            ZStack {
-                PlayerPalette.page.ignoresSafeArea()
+            ZStack(alignment: .top) {
+                (landscape ? Color.black : PlayerPalette.page).ignoresSafeArea()
 
                 if let channel = library.channel {
-                    VStack(spacing: 0) {
-                        videoStage(channel, landscape: landscape)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: landscape ? geometry.size.height : videoHeight)
+                    videoStage(landscape: landscape)
+                        .frame(width: videoWidth, height: videoHeight)
+                        .position(x: videoWidth / 2 - (landscape ? safe.leading : 0),
+                                  y: videoHeight / 2 - (landscape ? safe.top : 0))
+                        .allowsHitTesting(panel != .settings)
 
-                        if !landscape {
+                    if landscape {
+                        landscapeOverlay(channel, width: size.width)
+                    } else {
+                        VStack(spacing: 0) {
                             if let panel {
                                 playerPanel(panel, landscape: false)
                                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                                     .background(PlayerPalette.panel)
                                     .transition(.move(edge: .bottom).combined(with: .opacity))
                             } else if controlsVisible {
-                                controls(channel, landscape: false)
-                                    .background(PlayerPalette.panel)
+                                controls(channel)
                                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                            } else {
-                                Spacer(minLength: 0)
                             }
                         }
+                        .padding(.top, videoHeight)
                     }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .overlay(alignment: .bottom) {
-                        if landscape && controlsVisible && panel == nil {
-                            controls(channel, landscape: true)
-                                .background {
-                                    LinearGradient(colors: [.clear, .black.opacity(0.86)],
-                                                   startPoint: .top, endPoint: .bottom)
-                                    .ignoresSafeArea(edges: .bottom)
-                                }
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
-                        }
+
+                    if panel == nil && player.audioUnavailable {
+                        Label("当前音轨无法解码", systemImage: "speaker.slash")
+                            .font(.caption)
+                            .padding(8)
+                            .background(.black.opacity(0.68), in: Capsule())
+                            .padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                                   alignment: landscape ? .topLeading : .bottomLeading)
+                            .allowsHitTesting(false)
                     }
-                    .overlay(alignment: .leading) {
-                        if landscape, panel == .channels {
-                            playerPanel(.channels, landscape: true)
-                                .frame(width: min(max(geometry.size.width * 0.43, 320),
-                                                  min(geometry.size.width * 0.58, 420)))
-                                .frame(maxHeight: .infinity)
-                                .transition(.move(edge: .leading).combined(with: .opacity))
-                                .zIndex(1)
-                        }
-                    }
-                    .overlay(alignment: .trailing) {
-                        if landscape, panel == .information {
-                            playerPanel(.information, landscape: true)
-                                .frame(width: min(max(geometry.size.width * 0.35, 300),
-                                                  min(geometry.size.width * 0.5, 360)))
-                                .frame(maxHeight: .infinity)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
-                                .zIndex(1)
-                        }
-                    }
-                    .overlay {
-                        if landscape, panel == .settings {
-                            playerPanel(.settings, landscape: true)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .transition(.opacity)
-                                .zIndex(2)
-                        }
-                    }
-                    .overlay {
-                        if panel == nil, let status = secondaryStatus {
-                            Text(status)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.8))
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 8)
-                                .background(.black.opacity(0.68), in: Capsule())
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: landscape ? .topLeading : .bottomLeading)
-                                .padding(12)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .animation(.easeInOut(duration: 0.22), value: panel)
                 } else {
                     emptyState
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .allowsHitTesting(panel != .settings)
+                        .accessibilityHidden(panel == .settings)
                 }
 
-                if library.channel == nil && panel == .settings {
+                if panel == .settings && (landscape || library.channel == nil) {
                     playerPanel(.settings, landscape: landscape)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(PlayerPalette.page)
-                        .transition(.opacity)
-                        .zIndex(2)
+                        .transition(landscape ? .move(edge: .trailing) : .opacity)
+                        .zIndex(1)
                 }
             }
+            .frame(width: size.width, height: size.height)
             .tint(landscape ? theme.landscapeAccent : theme.accent)
             .statusBarHidden(landscape)
             .persistentSystemOverlays(landscape ? .hidden : .visible)
-            .task(id: landscape && controlsVisible && panel == nil ? controlsRevision : nil) {
-                guard landscape, controlsVisible, panel == nil else { return }
-                do { try await Task.sleep(for: .seconds(6)) } catch { return }
-                if !Task.isCancelled { controlsVisible = false }
-            }
-            .task(id: !landscape && controlsVisible && panel == nil ? controlsRevision : nil) {
-                guard !landscape, controlsVisible, panel == nil else { return }
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            .animation(.easeInOut(duration: 0.18), value: panel)
+            .task(id: controlsVisible && panel == nil ? controlsRevision : nil) {
+                guard controlsVisible, panel == nil else { return }
+                do { try await Task.sleep(for: .seconds(landscape ? 6 : 5)) } catch { return }
                 if !Task.isCancelled { controlsVisible = false }
             }
             .task(id: queuedChannel?.id) {
                 guard let target = queuedChannel else { return }
                 do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
                 guard !Task.isCancelled else { return }
-                library.tune(target)
                 queuedChannel = nil
+                if library.channels.contains(target) { library.tune(target) }
             }
         }
-        .tint(theme.accent)
         .task {
             await library.restore()
             player.updateRequestHeaders(library.streamHeaders)
         }
-        .task(id: scenePhase == .background ? nil : library.guideRequest) {
-            if scenePhase != .background, let request = library.guideRequest {
+        .task(id: scenePhase == .background ? nil : library.guideLoadRequest) {
+            if scenePhase != .background, let request = library.guideLoadRequest {
                 await library.loadGuide(request)
             }
         }
+        .onChange(of: library.activeSourceID) { _ in queuedChannel = nil }
         .onChange(of: library.channel?.playbackURL) { url in
             if scenePhase != .background { player.select(url) }
             showControls()
@@ -213,7 +173,10 @@ private struct PlayerScreen: View {
             if case .failed = status { showControls() }
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .background { player.select(nil) }
+            if phase == .background {
+                queuedChannel = nil
+                player.select(nil)
+            }
             if phase == .active {
                 player.updateRequestHeaders(library.streamHeaders)
                 player.select(library.channel?.playbackURL)
@@ -221,40 +184,64 @@ private struct PlayerScreen: View {
         }
     }
 
-    private var secondaryStatus: String? {
-        player.audioUnavailable ? "当前音轨无法解码" : nil
+    @ViewBuilder
+    private func landscapeOverlay(_ channel: Channel, width: CGFloat) -> some View {
+        switch panel {
+        case .channels:
+            playerPanel(.channels, landscape: true)
+                .frame(width: min(420, max(width * 0.43, min(320, width * 0.58))))
+                .frame(maxHeight: .infinity)
+                .background {
+                    LandscapePalette.side(.leading)
+                        .ignoresSafeArea(edges: [.top, .leading, .bottom])
+                        .allowsHitTesting(false)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .transition(.move(edge: .leading))
+        case .information:
+            playerPanel(.information, landscape: true)
+                .frame(width: min(340, max(width * 0.35, min(250, width / 2))))
+                .frame(maxHeight: .infinity)
+                .background {
+                    LandscapePalette.side(.trailing)
+                        .ignoresSafeArea(edges: [.top, .trailing, .bottom])
+                        .allowsHitTesting(false)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .transition(.move(edge: .trailing))
+        case nil where controlsVisible:
+            landscapeControls(channel, width: width)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .transition(.opacity)
+        default:
+            EmptyView()
+        }
     }
 
-    private func videoStage(_ channel: Channel, landscape: Bool) -> some View {
+    private func videoStage(landscape: Bool) -> some View {
         ZStack {
             VideoSurface(player: player)
                 .accessibilityHidden(true)
 
             PlayerGestureSurface(
-                onTap: {
-                    guard panel != .settings else { return }
-                    if panel != nil {
-                        panel = nil
-                        showControls()
-                    } else {
-                        controlsVisible.toggle()
-                        controlsRevision += 1
-                    }
-                },
+                verticalSwipesOnly: landscape,
+                onTap: { tapVideo(landscape: landscape) },
                 onDoubleTap: {
-                    guard landscape, panel != .settings else { return }
-                    togglePanel(.channels)
+                    guard landscape, panel == nil || panel == .channels else { return }
+                    togglePanel(.channels, landscape: landscape)
                 },
                 onLongPress: {
                     guard panel == nil || panel == .information else { return }
-                    togglePanel(.information)
+                    togglePanel(.information, landscape: landscape)
                 },
-                onSwipe: { offset in
-                    guard panel == nil else { return }
-                    step(offset)
-                }
+                onSwipe: step
             )
-            .accessibilityHidden(true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(controlsVisible ? "隐藏播放控制" : "显示播放控制")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { tapVideo(landscape: landscape) }
+            .accessibilityAction(named: Text("上一频道")) { step(-1) }
+            .accessibilityAction(named: Text("下一频道")) { step(1) }
 
             switch player.status {
             case .connecting:
@@ -274,7 +261,6 @@ private struct PlayerScreen: View {
                             .font(.system(size: 13, weight: .semibold))
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(theme.accent)
                 }
                 .padding(14)
                 .background(.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 10))
@@ -282,47 +268,94 @@ private struct PlayerScreen: View {
             case .idle, .playing:
                 EmptyView()
             }
-
-            if landscape && panel == nil && controlsVisible {
-                HStack(spacing: 11) {
-                    channelLogo(channel, size: 53)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(String(format: "%03d  %@", channel.number, channel.name))
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(theme.landscapeAccent)
-                            .lineLimit(1)
-                        Text(channel.group)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.68))
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(.leading, 25)
-                .padding(.top, 22)
-                .allowsHitTesting(false)
-            }
         }
         .background(.black)
         .clipped()
+        .accessibilityHidden(panel != nil)
     }
 
-    @ViewBuilder
-    private func controls(_ channel: Channel, landscape: Bool) -> some View {
+    private func tapVideo(landscape: Bool) {
+        guard panel != .settings else { return }
+        if panel != nil {
+            panel = nil
+            if !landscape { showControls() }
+        } else {
+            controlsVisible.toggle()
+            controlsRevision += 1
+        }
+    }
+
+    private func landscapeControls(_ channel: Channel, width: CGFloat) -> some View {
+        HStack(spacing: 12) {
+            LandscapeChannelLogo(channel: channel, width: 64)
+            TimelineView(.periodic(from: .now, by: 30)) { timeline in
+                let current = library.programmes(for: channel).last { $0.isOnAir(at: timeline.date) }
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(String(format: "%03d", channel.number))
+                            .font(.system(size: 17, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.tint)
+                            .fixedSize()
+                        Text(channel.name)
+                            .font(.system(size: 18, weight: .bold))
+                            .layoutPriority(1)
+                        Text(channel.group)
+                            .foregroundStyle(LandscapePalette.secondary)
+                            .frame(maxWidth: 88, alignment: .leading)
+                    }
+                    if let current {
+                        Text("正在播  \(current.start.formatted(LandscapePalette.clock)) · \(current.title)")
+                    } else {
+                        Text(library.guideIsLoading ? "节目单加载中…" : "暂无在播节目")
+                    }
+                    Text(landscapeMetrics)
+                        .foregroundStyle(LandscapePalette.secondary)
+                        .monospacedDigit()
+                }
+                .font(.system(size: 13))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            actionButtons(channel, landscape: true)
+                .frame(width: min(344, max(184, width * 0.41)))
+        }
+        .foregroundStyle(LandscapePalette.text)
+        .padding(.horizontal, 24)
+        .padding(.top, 24)
+        .padding(.bottom, 16)
+        .background {
+            LinearGradient(stops: [.init(color: .clear, location: 0),
+                                   .init(color: LandscapePalette.shade.opacity(0.32), location: 0.40),
+                                   .init(color: LandscapePalette.shade.opacity(0.40), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: [.horizontal, .bottom])
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var landscapeMetrics: String {
+        guard player.status == .playing else { return statusText }
+        var values: [String] = []
+        if player.frameRate > 0 { values.append(String(format: "%.0f fps", player.frameRate)) }
+        if player.videoCodec != "—" { values.append(player.videoCodec) }
+        if player.bitrate > 0 { values.append(String(format: "%.1f Mbps", player.bitrate / 1_000_000)) }
+        if player.bufferDuration > 0 { values.append(String(format: "缓冲 %.1f s", player.bufferDuration)) }
+        return values.isEmpty ? "等待格式信息…" : values.joined(separator: " · ")
+    }
+
+    private func controls(_ channel: Channel) -> some View {
         let current = library.programmes(for: channel).last { $0.isOnAir(at: .now) }
-        VStack(alignment: .leading, spacing: landscape ? 8 : 10) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 11) {
-                if !landscape { channelLogo(channel, size: 50) }
+                channelLogo(channel, size: 50)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if !landscape {
-                            Text(String(format: "%03d", channel.number))
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundStyle(theme.accent)
-                        }
+                        Text(String(format: "%03d", channel.number))
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(theme.accent)
                         Text(channel.name)
-                            .font(.system(size: landscape ? 18 : 16, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Text(channel.group)
@@ -365,29 +398,33 @@ private struct PlayerScreen: View {
                 Spacer(minLength: 8)
             }
 
-            HStack(spacing: landscape ? 5 : 7) {
-                action("频道", icon: "list.bullet.rectangle", landscape: landscape) {
-                    togglePanel(.channels)
-                }
-                action(library.favorites.contains(channel.url) ? "已收藏" : "收藏",
-                       icon: library.favorites.contains(channel.url) ? "heart.fill" : "heart",
-                       isSelected: library.favorites.contains(channel.url), landscape: landscape) {
-                    library.toggleFavorite(channel)
-                    showControls()
-                }
-                action("信息", icon: "info.circle", landscape: landscape) {
-                    panel = .information
-                }
-                action("设置", icon: "gearshape", landscape: landscape) {
-                    panel = .settings
-                }
+            actionButtons(channel, landscape: false)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        .foregroundStyle(.white)
+        .background(PlayerPalette.panel)
+    }
+
+    private func actionButtons(_ channel: Channel, landscape: Bool) -> some View {
+        let favorite = library.favorites.contains(channel.url)
+        return HStack(spacing: landscape ? 4 : 7) {
+            action("频道", icon: landscape ? "list.bullet" : "list.bullet.rectangle", landscape: landscape) {
+                togglePanel(.channels, landscape: landscape)
+            }
+            action(favorite && !landscape ? "已收藏" : "收藏", icon: favorite ? "heart.fill" : "heart",
+                   isSelected: favorite, landscape: landscape) {
+                library.toggleFavorite(channel)
+                showControls()
+            }
+            action("信息", icon: landscape ? "info.circle.fill" : "info.circle", landscape: landscape) {
+                togglePanel(.information, landscape: landscape)
+            }
+            action("设置", icon: landscape ? "gearshape.fill" : "gearshape", landscape: landscape) {
+                togglePanel(.settings, landscape: landscape)
             }
         }
-        .padding(.horizontal, landscape ? 24 : 16)
-        .padding(.top, landscape ? 30 : 12)
-        .padding(.bottom, landscape ? 18 : 10)
-        .foregroundStyle(.white)
-        .background(landscape ? .clear : PlayerPalette.panel)
     }
 
     private func action(_ title: String, icon: String, isSelected: Bool = false,
@@ -396,28 +433,29 @@ private struct PlayerScreen: View {
         return Button(action: perform) {
             VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: landscape ? 19 : 18, weight: .medium))
+                    .font(.system(size: landscape ? 20 : 18, weight: .medium))
                     .frame(height: 22)
                 Text(title)
-                    .font(.system(size: 10, weight: isSelected ? .semibold : .regular))
+                    .font(.system(size: landscape ? 12 : 10, weight: isSelected && !landscape ? .semibold : .regular))
                     .lineLimit(1)
             }
-            .frame(maxWidth: .infinity, minHeight: landscape ? 44 : 42)
-            .foregroundStyle(isSelected ? accent : .white.opacity(0.76))
-            .background(isSelected ? PlayerPalette.active : .clear, in: RoundedRectangle(cornerRadius: 9))
+            .frame(maxWidth: .infinity, minHeight: landscape ? 48 : 42)
+            .foregroundStyle(isSelected ? accent : (landscape ? LandscapePalette.text : .white.opacity(0.76)))
+            .background(isSelected && !landscape ? PlayerPalette.active : .clear, in: RoundedRectangle(cornerRadius: 9))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder
     private func playerPanel(_ panel: Panel, landscape: Bool) -> some View {
         switch panel {
         case .channels:
-            ChannelScreen(library: library, select: tune, isPresented: panelBinding(.channels))
+            ChannelScreen(library: library, select: tune, isPresented: panelBinding(.channels), landscape: landscape)
         case .settings:
-            SettingsScreen(library: library, isPresented: panelBinding(.settings))
+            SettingsScreen(library: library, isPresented: panelBinding(.settings), landscape: landscape)
         case .information:
             PlaybackDetails(library: library, player: player, isPresented: panelBinding(.information), landscape: landscape)
         }
@@ -463,11 +501,10 @@ private struct PlayerScreen: View {
         ZStack {
             RoundedRectangle(cornerRadius: 9).fill(PlayerPalette.card)
             if let logo = channel.logo {
-                AsyncImage(url: logo) { image in
-                    image.resizable().scaledToFit().padding(4)
-                } placeholder: {
+                ChannelLogoImage(url: logo) {
                     Image(systemName: "tv").foregroundStyle(.secondary)
                 }
+                .padding(4)
             } else {
                 Text(String(channel.name.prefix(1)))
                     .font(.system(size: 18, weight: .bold))
@@ -487,11 +524,10 @@ private struct PlayerScreen: View {
         }
     }
 
-    private func togglePanel(_ target: Panel) {
-        withAnimation(.easeInOut(duration: 0.22)) {
-            panel = panel == target ? nil : target
-        }
-        showControls()
+    private func togglePanel(_ target: Panel, landscape: Bool) {
+        if target == .channels || target == .settings { queuedChannel = nil }
+        panel = panel == target ? nil : target
+        if landscape { controlsVisible = false } else { showControls() }
     }
 
     private func showControls() {

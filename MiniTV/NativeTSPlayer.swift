@@ -18,7 +18,7 @@ private struct AudioFormatKey: Equatable {
         configuration = frame.configuration
     }
 
-    private var formatID: AudioFormatID {
+    var formatID: AudioFormatID {
         switch codec {
         case .aac: return kAudioFormatMPEG4AAC
         case .mp1: return kAudioFormatMPEGLayer1
@@ -97,6 +97,7 @@ private func mediaBlock(_ data: Data) -> CMBlockBuffer? {
 
 private enum NativeTSEvent {
     case tracks(hasVideo: Bool, hasAudio: Bool)
+    case audioFormat(AudioFormatKey)
     case sample(CMSampleBuffer, isVideo: Bool, keyFrame: Bool, formatChanged: Bool)
     case discontinuity(isVideo: Bool)
     case unsupportedAudio
@@ -215,6 +216,7 @@ private final class TSSampleReader {
                 packetDescriptions: &description, sampleBufferOut: &sample)
         }
         if status == noErr, let sample {
+            if pendingAudioFormatChange { emit(.audioFormat(key)) }
             emit(.sample(sample, isVideo: false, keyFrame: false, formatChanged: pendingAudioFormatChange))
             pendingAudioFormatChange = false
         }
@@ -343,6 +345,8 @@ final class NativeTSPlayer {
         case .discontinuity(let isVideo):
             if isVideo { resetClock() } else { audio.flush() }
         case .unsupportedAudio: markAudioUnavailable()
+        case .audioFormat(let source):
+            audioCodec = audioTrackLabel(codec: source.formatID, channels: source.channels, sampleRate: Double(source.rate))
         case .sample(let sample, let isVideo, let keyFrame, let formatChanged):
             enqueue(sample, isVideo: isVideo, keyFrame: keyFrame, formatChanged: formatChanged)
         }
@@ -385,16 +389,6 @@ final class NativeTSPlayer {
         } else {
             guard hasAudioRenderer, audio.isReadyForMoreMediaData else { return }
             audio.enqueue(sample)
-            if let format = sample.formatDescription, let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee {
-                audioCodec = switch asbd.mFormatID {
-                case kAudioFormatMPEG4AAC: "AAC"
-                case kAudioFormatMPEGLayer1: "MP1"
-                case kAudioFormatMPEGLayer2: "MP2"
-                case kAudioFormatMPEGLayer3: "MP3"
-                case kAudioFormatLinearPCM: "PCM"
-                default: "Audio"
-                }
-            }
         }
         let duration = sample.duration
         let end = pts + (duration.isNumeric && duration > .zero ? duration : CMTime(value: 1, timescale: 20))

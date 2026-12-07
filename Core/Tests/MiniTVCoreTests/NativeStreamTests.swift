@@ -15,6 +15,17 @@ final class NativeStreamTests: XCTestCase {
         XCTAssertEqual(timeDelta, 1920)
     }
 
+    func testLATMAACAcrossNetworkBoundaries() throws {
+        let adts = try readFixture("avc-aac").audio.prefix(8)
+        let latm = try readFixture("aac-latm").audio
+        XCTAssertEqual(latm.count, 8)
+        XCTAssertEqual(latm.map(\.data), adts.map(\.data))
+        XCTAssertTrue(latm.allSatisfy { $0.codec == .aac && $0.sampleRate == 48000 && $0.channels == 1 })
+        XCTAssertEqual(latm.map(\.configuration), adts.map(\.configuration))
+        let first = try XCTUnwrap(latm.first)
+        XCTAssertEqual(latm.map { $0.presentationTime - first.presentationTime }, (0..<8).map { Int64($0 * 1920) })
+    }
+
     func testHEVCMain10MPEGTSWithMP2() throws {
         let tracks = try readFixture("hevc-mp2")
         XCTAssertEqual(tracks.video.count, 10)

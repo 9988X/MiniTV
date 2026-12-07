@@ -130,16 +130,15 @@ private struct AudioHeader {
     static func adts(_ data: ArraySlice<UInt8>) -> AudioHeader? {
         let i = data.startIndex
         guard data.count >= 7, data[i] == 0xFF, data[i + 1] & 0xF6 == 0xF0 else { return nil }
-        let frequencies = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
         let index = Int((data[i + 2] >> 2) & 0x0F)
         let channels = Int(data[i + 2] & 1) * 4 + Int(data[i + 3] >> 6)
-        guard index < frequencies.count, channels > 0, data[i + 6] & 3 == 0 else { return nil }
+        guard index < aacSampleRates.count, channels > 0, data[i + 6] & 3 == 0 else { return nil }
         let size = (Int(data[i + 3] & 3) << 11) | (Int(data[i + 4]) << 3) | Int(data[i + 5] >> 5)
         let header = data[i + 1] & 1 == 0 ? 9 : 7
         guard size > header else { return nil }
         let profile = (data[i + 2] >> 6) + 1
         let config = Data([profile << 3 | UInt8(index >> 1), UInt8(index & 1) << 7 | UInt8(channels) << 3])
-        return AudioHeader(codec: .aac, size: size, headerSize: header, sampleRate: frequencies[index],
+        return AudioHeader(codec: .aac, size: size, headerSize: header, sampleRate: aacSampleRates[index],
                            channels: channels == 7 ? 8 : channels, samples: 1024, configuration: config)
     }
 
@@ -171,6 +170,7 @@ private struct AudioHeader {
 }
 
 public final class AudioFrameReader {
+    private var latm = LATMAACReader()
     private var bytes = [UInt8]()
     private var streamOffset = 0
     private var timestamps: [(offset: Int, time: Int64)] = []
@@ -188,6 +188,7 @@ public final class AudioFrameReader {
         anchor = nil
         samplesSinceAnchor = 0
         rate = 0
+        latm = LATMAACReader()
     }
 
     public func consume(_ packet: PESPacket) -> [AudioFrame] {
@@ -197,14 +198,28 @@ public final class AudioFrameReader {
         bytes.append(contentsOf: packet.data)
         var frames: [AudioFrame] = []
         var index = 0
-        let aac = packet.codec == .aac
-        while bytes.count - index >= (aac ? 7 : 4) {
-            let slice = bytes[index...]
-            guard let header = aac ? AudioHeader.adts(slice) : AudioHeader.mpeg(slice) else {
-                index += 1
-                continue
+        let isLATM = packet.codec == .aacLATM
+        let isADTS = packet.codec == .aac
+        let minimumHeader = isLATM ? 3 : (isADTS ? 7 : 4)
+        while bytes.count - index >= minimumHeader {
+            let header: AudioHeader
+            let data: Data
+            if isLATM {
+                guard bytes[index] == 0x56, bytes[index + 1] & 0xE0 == 0xE0 else { index += 1; continue }
+                let size = 3 + (Int(bytes[index + 1] & 0x1F) << 8) + Int(bytes[index + 2])
+                guard bytes.count - index >= size else { break }
+                guard let frame = latm.consume(bytes[(index + 3)..<(index + size)]) else { index += size; continue }
+                header = AudioHeader(codec: .aac, size: size, headerSize: 3, sampleRate: frame.format.rate,
+                                     channels: frame.format.channels, samples: frame.format.samples,
+                                     configuration: frame.format.configuration)
+                data = frame.data
+            } else {
+                let slice = bytes[index...]
+                guard let parsed = isADTS ? AudioHeader.adts(slice) : AudioHeader.mpeg(slice) else { index += 1; continue }
+                guard bytes.count - index >= parsed.size else { break }
+                header = parsed
+                data = Data(bytes[(index + header.headerSize)..<(index + header.size)])
             }
-            guard bytes.count - index >= header.size else { break }
             while let marker = timestamps.first, marker.offset <= streamOffset + index {
                 anchor = marker.time
                 samplesSinceAnchor = 0
@@ -219,7 +234,7 @@ public final class AudioFrameReader {
                 let time = anchor + samplesSinceAnchor * 90000 / Int64(rate)
                 let frame = AudioFrame(codec: header.codec, presentationTime: time, sampleRate: rate,
                                        channels: header.channels, sampleCount: header.samples, configuration: header.configuration,
-                                       data: Data(bytes[(index + header.headerSize)..<(index + header.size)]))
+                                       data: data)
                 frames.append(frame)
                 samplesSinceAnchor += Int64(header.samples)
             }

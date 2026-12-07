@@ -1,7 +1,7 @@
 import Foundation
 
 public enum TSCodec: UInt8, Equatable, Sendable {
-    case h264 = 0x1B, hevc = 0x24, aac = 0x0F, mpegAudio = 0x03, mpeg2Audio = 0x04
+    case h264 = 0x1B, hevc = 0x24, aac = 0x0F, aacLATM = 0x11, mpegAudio = 0x03, mpeg2Audio = 0x04
 
     var isVideo: Bool { self == .h264 || self == .hevc }
 }

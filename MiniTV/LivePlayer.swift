@@ -40,6 +40,11 @@ final class LivePlayer: ObservableObject {
     @Published private(set) var decoder = ""
 
     private let avPlayer = AVPlayer()
+    private lazy var avLayer: AVPlayerLayer = {
+        let layer = AVPlayerLayer(player: avPlayer)
+        layer.videoGravity = .resizeAspect
+        return layer
+    }()
     private var userAgent = "MiniTV/1.0 (iOS)"
     private var referer: String?
     private var tsPlayer: NativeTSPlayer?
@@ -78,7 +83,8 @@ final class LivePlayer: ObservableObject {
     func select(_ url: URL?, retry: Bool = false) {
         guard requestedURL != url || retry else { return }
         requestedURL = url
-        stop()
+        let replaceAVItem = avPlayer.currentItem != nil && url.map(LiveStreamInput.isNativeAsset) == true
+        stop(replacingAVItem: replaceAVItem)
         if url == nil {
             deactivateAudio()
             status = .idle
@@ -132,8 +138,7 @@ final class LivePlayer: ObservableObject {
 
     private func startAVPlayer(_ url: URL, generation current: Int) {
         decoder = "AVPlayer"
-        let layer = AVPlayerLayer(player: avPlayer)
-        layer.videoGravity = .resizeAspect
+        let layer = avLayer
         surface?.show(layer)
         var headers = ["User-Agent": userAgent]
         if let referer, !referer.isEmpty { headers["Referer"] = referer }
@@ -166,12 +171,14 @@ final class LivePlayer: ObservableObject {
             if generation == current { refreshAVMetrics(item) }
         }
         avPlayer.play()
-        poll = Task { [weak self, weak item] in
+        poll = Task { [weak self, weak item, weak layer] in
             var lastTime = CMTime.invalid
             var lastProgress = ProcessInfo.processInfo.systemUptime
+            var lastMetricsAt = 0.0
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                guard let self, let item, generation == current else { return }
+                let interval = self?.status == .connecting ? 32 : 250
+                do { try await Task.sleep(for: .milliseconds(interval)) } catch { return }
+                guard let self, let item, let layer, generation == current else { return }
                 if item.status == .failed {
                     fail(item.error?.localizedDescription ?? LiveStreamError.unsupportedStream.localizedDescription)
                     return
@@ -180,8 +187,17 @@ final class LivePlayer: ObservableObject {
                 if time.isNumeric && time != lastTime && item.status == .readyToPlay {
                     lastTime = time
                     lastProgress = ProcessInfo.processInfo.systemUptime
-                    if avPlayer.timeControlStatus == .playing {
-                        playing(size: item.presentationSize)
+                    if avPlayer.timeControlStatus == .playing && lastProgress - lastMetricsAt >= 1 {
+                        let size = item.presentationSize
+                        if status == .connecting && !layer.isReadyForDisplay {
+                            // Audio-only channels never produce a video frame.
+                            let hasVideo = size != .zero || item.tracks.contains {
+                                $0.isEnabled && $0.assetTrack?.mediaType == .video
+                            }
+                            if hasVideo { continue }
+                        }
+                        lastMetricsAt = lastProgress
+                        playing(size: size)
                         refreshAVMetrics(item)
                     }
                 } else if status == .playing && ProcessInfo.processInfo.systemUptime - lastProgress > 12 {
@@ -237,7 +253,7 @@ final class LivePlayer: ObservableObject {
         }
     }
 
-    private func stop() {
+    private func stop(replacingAVItem: Bool = false) {
         generation += 1
         firstFrameTimeout?.cancel()
         firstFrameTimeout = nil
@@ -245,9 +261,11 @@ final class LivePlayer: ObservableObject {
         poll = nil
         tsPlayer?.stop()
         tsPlayer = nil
-        avPlayer.pause()
-        avPlayer.replaceCurrentItem(with: nil)
-        surface?.show(nil)
+        if !replacingAVItem {
+            avPlayer.pause()
+            avPlayer.replaceCurrentItem(with: nil)
+            surface?.show(nil)
+        }
         if resolution != .zero { resolution = .zero }
         videoCodec = "—"
         audioCodec = "—"
@@ -264,6 +282,7 @@ final class PlayerSurface: UIView {
     private var mediaLayer: CALayer?
 
     func show(_ mediaLayer: CALayer?) {
+        guard self.mediaLayer !== mediaLayer else { return }
         self.mediaLayer?.removeFromSuperlayer()
         self.mediaLayer = mediaLayer
         if let mediaLayer {

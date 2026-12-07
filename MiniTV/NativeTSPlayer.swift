@@ -46,10 +46,30 @@ private struct AudioFormatKey: Equatable {
                 mBytesPerPacket: 0, mFramesPerPacket: UInt32(samples), mBytesPerFrame: 0,
                 mChannelsPerFrame: UInt32(channels), mBitsPerChannel: 0, mReserved: 0)
         }
+        var magicCookie = Data()
+        if codec == .aac {
+            guard !configuration.isEmpty, configuration.count <= 104 else { return nil }
+            // Core Audio consumes an MPEG-4 ES descriptor containing the AudioSpecificConfig.
+            magicCookie = Data([0x03, UInt8(23 + configuration.count), 0, 0, 0,
+                                0x04, UInt8(15 + configuration.count), 0x40, 0x15])
+            magicCookie.append(Data(repeating: 0, count: 11))
+            magicCookie.append(contentsOf: [0x05, UInt8(configuration.count)])
+            magicCookie.append(configuration)
+            magicCookie.append(contentsOf: [0x06, 0x01, 0x02])
+            var decodedLayout = layout
+            var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+            let status = magicCookie.withUnsafeBytes { cookie in
+                AudioFormatGetProperty(kAudioFormatProperty_FormatInfo, UInt32(cookie.count), cookie.baseAddress,
+                                       &size, &decodedLayout)
+            }
+            if status == noErr && decodedLayout.mSampleRate > 0 && decodedLayout.mFramesPerPacket > 0 {
+                layout = decodedLayout
+            }
+        }
         var format: CMAudioFormatDescription?
-        let status = configuration.withUnsafeBytes { cookie in
+        let status = magicCookie.withUnsafeBytes { cookie in
             CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &layout, layoutSize: 0, layout: nil,
-                                           magicCookieSize: cookie.count, magicCookie: cookie.baseAddress,
+                                           magicCookieSize: cookie.count, magicCookie: cookie.isEmpty ? nil : cookie.baseAddress,
                                            extensions: nil, formatDescriptionOut: &format)
         }
         return status == noErr ? format : nil
@@ -81,17 +101,14 @@ private func videoDescription(_ frame: VideoFrame) -> CMVideoFormatDescription? 
     return status == noErr ? format : nil
 }
 
-private func mediaBlock(_ data: Data) -> CMBlockBuffer? {
-    guard !data.isEmpty else { return nil }
+private func mediaBlock(_ bytes: UnsafeRawBufferPointer) -> CMBlockBuffer? {
+    guard !bytes.isEmpty, let source = bytes.baseAddress else { return nil }
     var buffer: CMBlockBuffer?
     let status = CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil,
-        blockLength: data.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
-        offsetToData: 0, dataLength: data.count, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &buffer)
+        blockLength: bytes.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil,
+        offsetToData: 0, dataLength: bytes.count, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &buffer)
     guard status == kCMBlockBufferNoErr, let buffer else { return nil }
-    let copied = data.withUnsafeBytes { bytes -> OSStatus in
-        guard let source = bytes.baseAddress else { return -1 }
-        return CMBlockBufferReplaceDataBytes(with: source, blockBuffer: buffer, offsetIntoDestination: 0, dataLength: bytes.count)
-    }
+    let copied = CMBlockBufferReplaceDataBytes(with: source, blockBuffer: buffer, offsetIntoDestination: 0, dataLength: bytes.count)
     return copied == kCMBlockBufferNoErr ? buffer : nil
 }
 
@@ -164,7 +181,7 @@ private final class TSSampleReader {
             videoFormat = videoDescription(frame)
             pendingVideoFormatChange = true
         }
-        guard let format = videoFormat, let block = mediaBlock(frame.data) else { return }
+        guard let format = videoFormat, let block = frame.data.withUnsafeBytes(mediaBlock) else { return }
         var timing = CMSampleTimingInfo(duration: .invalid,
             presentationTimeStamp: CMTime(value: frame.presentationTime, timescale: 90000),
             decodeTimeStamp: frame.decodeTime.map { CMTime(value: $0, timescale: 90000) } ?? .invalid)
@@ -200,7 +217,7 @@ private final class TSSampleReader {
         var sample: CMSampleBuffer?
         let status: OSStatus
         if frame.codec == .mp2 {
-            guard let pcm = mp2Decoder.decode(frame), let block = pcm.withUnsafeBytes({ mediaBlock(Data($0)) }) else { return }
+            guard let pcm = mp2Decoder.decode(frame), let block = pcm.withUnsafeBytes(mediaBlock) else { return }
             var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: Int32(frame.sampleRate)),
                                            presentationTimeStamp: pts, decodeTimeStamp: .invalid)
             var size = MemoryLayout<Float>.size * frame.channels
@@ -208,7 +225,7 @@ private final class TSSampleReader {
                 sampleCount: frame.sampleCount, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1,
                 sampleSizeArray: &size, sampleBufferOut: &sample)
         } else {
-            guard let block = mediaBlock(frame.data) else { return }
+            guard let block = frame.data.withUnsafeBytes(mediaBlock) else { return }
             var description = AudioStreamPacketDescription(mStartOffset: 0, mVariableFramesInPacket: 0,
                                                            mDataByteSize: UInt32(frame.data.count))
             status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: kCFAllocatorDefault,
@@ -223,15 +240,24 @@ private final class TSSampleReader {
     }
 }
 
-// Bound the amount of compressed samples pending on the main queue during a burst.
+// A slot is held until its event is handled or its sample reaches the renderer.
 private final class SampleDelivery: @unchecked Sendable {
+    final class Slot: Sendable {
+        private let semaphore: DispatchSemaphore
+
+        init(_ semaphore: DispatchSemaphore) { self.semaphore = semaphore }
+        deinit { semaphore.signal() }
+    }
+
     private let slots = DispatchSemaphore(value: 96)
     private let lock = NSLock()
     private var cancelled = false
+    private var pending: [(NativeTSEvent, Slot)] = []
 
     func cancel() {
         lock.lock()
         cancelled = true
+        pending.removeAll()
         lock.unlock()
     }
 
@@ -241,16 +267,75 @@ private final class SampleDelivery: @unchecked Sendable {
         return cancelled
     }
 
-    func send(_ event: NativeTSEvent, to handler: @escaping @MainActor (NativeTSEvent) -> Void) {
+    private func takePending() -> [(NativeTSEvent, Slot)] {
+        lock.lock()
+        defer { lock.unlock() }
+        let batch = pending
+        pending = []
+        return batch
+    }
+
+    func send(_ event: NativeTSEvent, to handler: @escaping @MainActor (NativeTSEvent, Slot) -> Void) {
         while !isCancelled {
-            if slots.wait(timeout: .now() + .milliseconds(50)) == .success {
+            guard slots.wait(timeout: .now() + .milliseconds(50)) == .success else { continue }
+            let slot = Slot(slots)
+            lock.lock()
+            guard !cancelled else { lock.unlock(); return }
+            let scheduleDrain = pending.isEmpty
+            pending.append((event, slot))
+            lock.unlock()
+            if scheduleDrain {
                 DispatchQueue.main.async { [self] in
-                    defer { slots.signal() }
-                    if !isCancelled { handler(event) }
+                    for (event, slot) in takePending() {
+                        guard !isCancelled else { return }
+                        handler(event, slot)
+                    }
                 }
-                return
+            }
+            return
+        }
+    }
+}
+
+@MainActor
+private final class RendererQueue {
+    private let renderer: any AVQueuedSampleBufferRendering
+    private var pending: [(CMSampleBuffer, SampleDelivery.Slot)] = []
+
+    init(_ renderer: any AVQueuedSampleBufferRendering) { self.renderer = renderer }
+
+    func enqueue(_ sample: CMSampleBuffer, slot: SampleDelivery.Slot) {
+        if pending.isEmpty && renderer.isReadyForMoreMediaData {
+            renderer.enqueue(sample)
+            return
+        }
+        pending.append((sample, slot))
+        if pending.count == 1 {
+            renderer.requestMediaDataWhenReady(on: .main) { [weak self] in
+                MainActor.assumeIsolated { self?.drain() }
             }
         }
+    }
+
+    func discardPending() {
+        if !pending.isEmpty { renderer.stopRequestingMediaData() }
+        pending.removeAll()
+    }
+
+    func flush() {
+        discardPending()
+        renderer.flush()
+    }
+
+    private func drain() {
+        guard !pending.isEmpty else { return }
+        var consumed = 0
+        while consumed < pending.count && renderer.isReadyForMoreMediaData {
+            renderer.enqueue(pending[consumed].0)
+            consumed += 1
+        }
+        pending.removeFirst(consumed)
+        if pending.isEmpty { renderer.stopRequestingMediaData() }
     }
 }
 
@@ -267,11 +352,21 @@ final class NativeTSPlayer {
     private let audio = AVSampleBufferAudioRenderer()
     private let synchronizer = AVSampleBufferRenderSynchronizer()
     private let delivery = SampleDelivery()
+    private lazy var videoQueue = RendererQueue(picture)
+    private lazy var audioQueue = RendererQueue(audio)
     private var input: LiveStreamInput?
     private var hasVideo = true
     private var hasAudioRenderer = false
     private var needsKeyFrame = true
-    private var needsClock = true
+    private var startTime = CMTime.invalid
+    private var resumeTime: CMTime?
+    private var lastVideoTimestamp = CMTime.invalid
+    private var lastAudioTimestamp = CMTime.invalid
+    private var videoUntil = CMTime.invalid
+    private var audioUntil = CMTime.invalid
+    private var startedClock = false
+    private var reportedPlaying = false
+    private var lastReportAt = 0.0
     private var audioFailed = false
     private var videoSize = CGSize.zero
     private var videoCodec = "—"
@@ -282,7 +377,6 @@ final class NativeTSPlayer {
     private var measuredFPS = 0.0
     private var measuredBitrate = 0.0
     private var lastSampleAt: TimeInterval?
-    private var bufferedUntil = CMTime.invalid
     private var endAt: CMTime?
     private var poll: Task<Void, Never>?
     private let onEvent: (Event) -> Void
@@ -302,7 +396,7 @@ final class NativeTSPlayer {
     func start(url: URL) {
         let reader = TSSampleReader()
         let delivery = self.delivery
-        let consume: @MainActor (NativeTSEvent) -> Void = { [weak self] in self?.consume($0) }
+        let consume: @MainActor (NativeTSEvent, SampleDelivery.Slot) -> Void = { [weak self] in self?.consume($0, slot: $1) }
         let input = LiveStreamInput(url: url, userAgent: userAgent, referer: referer) { event in
             reader.consume(event) { delivery.send($0, to: consume) }
         }
@@ -310,8 +404,10 @@ final class NativeTSPlayer {
         input.start()
         poll = Task { [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                self?.checkRenderers()
+                let interval = self?.reportedPlaying == true ? 100 : 32
+                do { try await Task.sleep(for: .milliseconds(interval)) } catch { return }
+                guard let self else { return }
+                checkRenderers()
             }
         }
     }
@@ -323,17 +419,21 @@ final class NativeTSPlayer {
         poll?.cancel()
         poll = nil
         synchronizer.rate = 0
-        audio.flush()
+        audioQueue.flush()
+        videoQueue.discardPending()
         picture.flushAndRemoveImage()
         picture.removeFromSuperlayer()
     }
 
-    private func consume(_ event: NativeTSEvent) {
+    private func consume(_ event: NativeTSEvent, slot: SampleDelivery.Slot) {
         switch event {
         case .asset(let url): onEvent(.asset(url))
         case .finished(let error):
             if let error { onEvent(.failed(error)) }
-            else if bufferedUntil.isNumeric { endAt = bufferedUntil }
+            else if bufferedUntil.isNumeric {
+                endAt = audioUntil.isNumeric ? max(bufferedUntil, audioUntil) : bufferedUntil
+                updateClock()
+            }
             else { onEvent(.failed(LiveStreamError.unsupportedStream)) }
         case .tracks(let hasVideo, let hasAudio):
             if self.hasVideo != hasVideo { resetClock() }
@@ -343,76 +443,101 @@ final class NativeTSPlayer {
                 hasAudioRenderer = true
             }
         case .discontinuity(let isVideo):
-            if isVideo { resetClock() } else { audio.flush() }
+            if isVideo || !hasVideo { resetClock() } else { flushAudio() }
         case .unsupportedAudio: markAudioUnavailable()
         case .audioFormat(let source):
             audioCodec = audioTrackLabel(codec: source.formatID, channels: source.channels, sampleRate: Double(source.rate))
         case .sample(let sample, let isVideo, let keyFrame, let formatChanged):
-            enqueue(sample, isVideo: isVideo, keyFrame: keyFrame, formatChanged: formatChanged)
+            enqueue(sample, isVideo: isVideo, keyFrame: keyFrame, formatChanged: formatChanged, slot: slot)
         }
     }
 
-    private func enqueue(_ sample: CMSampleBuffer, isVideo: Bool, keyFrame: Bool, formatChanged: Bool) {
+    private var bufferedUntil: CMTime { hasVideo ? videoUntil : audioUntil }
+
+    private func enqueue(_ sample: CMSampleBuffer, isVideo: Bool, keyFrame: Bool, formatChanged: Bool,
+                         slot: SampleDelivery.Slot) {
+        let pts = sample.presentationTimeStamp
+        let dts = sample.decodeTimeStamp
+        let timestamp = isVideo && dts.isNumeric ? dts : pts
+        let previous = isVideo ? lastVideoTimestamp : lastAudioTimestamp
+        // Compare adjacent source timestamps. A burst can be far ahead of the playback clock.
+        let jumped = previous.isNumeric && abs(CMTimeGetSeconds(timestamp - previous)) > 1.5
         if isVideo {
-            if formatChanged { resetClock() }
+            if formatChanged || jumped { resetClock() }
             if needsKeyFrame && !keyFrame { return }
         } else {
-            if formatChanged {
-                audioFailed = false
-                audio.flush()
-            }
-            if audioFailed || (hasVideo && needsKeyFrame) { return }
-        }
-        let pts = sample.presentationTimeStamp
-        if !needsClock {
-            let lead = CMTimeGetSeconds(pts - synchronizer.currentTime())
-            if abs(lead) > 1.5 {
-                if !isVideo && hasVideo { return }
-                resetClock()
-                if isVideo && !keyFrame { return }
-            }
-        }
-        if isVideo {
-            guard picture.isReadyForMoreMediaData else {
-                resetClock()
-                return
-            }
-            needsKeyFrame = false
-            if let format = sample.formatDescription {
-                let dimensions = CMVideoFormatDescriptionGetDimensions(format)
-                videoSize = CGSize(width: Int(dimensions.width), height: Int(dimensions.height))
-            }
-            videoCodec = Self.codecName(sample.formatDescription)
-            videoSamples += 1
-            byteSamples += max(0, CMSampleBufferGetTotalSampleSize(sample))
-            picture.enqueue(sample)
-        } else {
-            guard hasAudioRenderer, audio.isReadyForMoreMediaData else { return }
-            audio.enqueue(sample)
+            if formatChanged { audioFailed = false }
+            if jumped && !hasVideo { resetClock() }
+            else if formatChanged || jumped { flushAudio() }
+            if !hasAudioRenderer || audioFailed || (hasVideo && needsKeyFrame) { return }
         }
         let duration = sample.duration
-        let end = pts + (duration.isNumeric && duration > .zero ? duration : CMTime(value: 1, timescale: 20))
-        if !bufferedUntil.isNumeric || end > bufferedUntil { bufferedUntil = end }
+        let end = pts + (duration.isNumeric && duration > .zero ? duration : CMTime(value: 1, timescale: 25))
+        if !isVideo && hasVideo && startTime.isNumeric && end <= startTime { return }
+        if !startTime.isNumeric {
+            startTime = pts
+            resumeTime = pts
+            synchronizer.setRate(0, time: pts)
+        }
+        if isVideo {
+            if needsKeyFrame, let format = sample.formatDescription {
+                let dimensions = CMVideoFormatDescriptionGetDimensions(format)
+                videoSize = CGSize(width: Int(dimensions.width), height: Int(dimensions.height))
+                videoCodec = Self.codecName(format)
+            }
+            needsKeyFrame = false
+            lastVideoTimestamp = timestamp
+            if !videoUntil.isNumeric || end > videoUntil { videoUntil = end }
+            videoSamples += 1
+            byteSamples += max(0, CMSampleBufferGetTotalSampleSize(sample))
+            videoQueue.enqueue(sample, slot: slot)
+        } else {
+            lastAudioTimestamp = timestamp
+            if !audioUntil.isNumeric || end > audioUntil { audioUntil = end }
+            audioQueue.enqueue(sample, slot: slot)
+        }
         lastSampleAt = ProcessInfo.processInfo.systemUptime
-        if needsClock {
-            synchronizer.setRate(1, time: pts - CMTime(value: 1, timescale: 4))
-            needsClock = false
+        if resumeTime != nil { updateClock() }
+    }
+
+    private func updateClock() {
+        guard bufferedUntil.isNumeric else { return }
+        let time = resumeTime ?? synchronizer.currentTime()
+        let lead = CMTimeGetSeconds(bufferedUntil - time)
+        if resumeTime != nil {
+            let minimumBuffer = startedClock ? 0.8 : 0.5
+            if lead >= minimumBuffer || endAt != nil {
+                synchronizer.setRate(1, time: time)
+                startedClock = true
+                resumeTime = nil
+            }
+        } else if lead <= 0 && endAt == nil {
+            resumeTime = time
+            synchronizer.setRate(0, time: time)
         }
     }
 
     private func resetClock() {
         synchronizer.rate = 0
-        picture.flush()
-        audio.flush()
+        videoQueue.flush()
+        flushAudio()
         needsKeyFrame = true
-        needsClock = true
-        bufferedUntil = .invalid
+        startTime = .invalid
+        resumeTime = nil
+        lastVideoTimestamp = .invalid
+        videoUntil = .invalid
+    }
+
+    private func flushAudio() {
+        audioQueue.flush()
+        audioUntil = .invalid
+        lastAudioTimestamp = .invalid
     }
 
     private func markAudioUnavailable() {
         guard !audioFailed else { return }
         audioFailed = true
-        audio.flush()
+        flushAudio()
         if hasVideo { onEvent(.audioUnavailable) }
         else { onEvent(.failed(LiveStreamError.unsupportedStream)) }
     }
@@ -443,9 +568,11 @@ final class NativeTSPlayer {
             onEvent(.failed(LiveStreamError.timeout))
             return
         }
+        updateClock()
         let displaying: Bool
-        if #available(iOS 17.4, *) { displaying = picture.isReadyForDisplay }
-        else { displaying = picture.status == .rendering }
+        if !hasVideo { displaying = startedClock && audio.status == .rendering }
+        else if #available(iOS 17.4, *) { displaying = startTime.isNumeric && picture.isReadyForDisplay }
+        else { displaying = startedClock && startTime.isNumeric && picture.status == .rendering }
         let now = ProcessInfo.processInfo.systemUptime
         if now - windowStartedAt >= 1 {
             let duration = now - windowStartedAt
@@ -455,7 +582,9 @@ final class NativeTSPlayer {
             byteSamples = 0
             windowStartedAt = now
         }
-        if !needsClock && (hasVideo ? displaying : audio.status == .rendering) {
+        if (reportedPlaying || displaying) && now - lastReportAt >= 1 {
+            reportedPlaying = true
+            lastReportAt = now
             onEvent(.playing(videoSize, videoCodec, audioCodec, measuredFPS, measuredBitrate,
                              max(0, CMTimeGetSeconds(bufferedUntil - synchronizer.currentTime()))))
         }

@@ -1,0 +1,194 @@
+import Foundation
+import MiniTVCore
+import SwiftUI
+
+struct PlaylistSource: Codable, Identifiable, Sendable {
+    let id: UUID
+    let name: String
+    let address: URL?
+    let playlist: Playlist
+}
+
+private actor SourceStorage {
+    private func fileURL() throws -> URL {
+        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                    appropriateFor: nil, create: true)
+            .appendingPathComponent("MiniTV/sources.json")
+    }
+
+    func load() throws -> [PlaylistSource] {
+        do {
+            return try JSONDecoder().decode([PlaylistSource].self, from: Data(contentsOf: fileURL()))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        }
+    }
+
+    func save(_ sources: [PlaylistSource]) throws {
+        let file = try fileURL()
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(sources).write(to: file, options: .atomic)
+    }
+}
+
+@MainActor
+final class LiveLibrary: ObservableObject {
+    struct GuideRequest: Equatable {
+        let url: URL
+        let revision: Int
+    }
+
+    @Published private(set) var sources: [PlaylistSource] = []
+    @Published private(set) var activeSourceID: UUID?
+    @Published private(set) var channel: Channel?
+    @Published private(set) var favorites: Set<URL>
+    @Published private(set) var history: [URL]
+    @Published private(set) var ready = false
+    @Published private(set) var loadError: String?
+    @Published private(set) var editingSources = false
+    @Published private(set) var guideAddress: String
+    @Published var preferGuideName: Bool {
+        didSet { defaults.set(preferGuideName, forKey: "preferGuideName") }
+    }
+    @Published private var guideRevision = 0
+    @Published private var loadedGuide: (url: URL, guide: ProgrammeGuide)?
+    @Published private var failedGuide: GuideRequest?
+
+    private let storage = SourceStorage()
+    private let defaults = UserDefaults.standard
+
+    init() {
+        let savedFavorites = defaults.stringArray(forKey: "favorites") ?? []
+        favorites = Set(savedFavorites.compactMap { URL(string: $0) })
+        let savedHistory = defaults.stringArray(forKey: "history") ?? []
+        history = savedHistory.compactMap { URL(string: $0) }
+        guideAddress = defaults.string(forKey: "guideAddress") ?? ""
+        preferGuideName = defaults.bool(forKey: "preferGuideName")
+    }
+
+    var activeSource: PlaylistSource? { sources.first { $0.id == activeSourceID } }
+    var channels: [Channel] { activeSource?.playlist.channels ?? [] }
+
+    var guideRequest: GuideRequest? {
+        let url = httpAddress(guideAddress) ?? activeSource?.playlist.guideURL
+        return url.map { GuideRequest(url: $0, revision: guideRevision) }
+    }
+
+    var guideStatus: String {
+        guard let request = guideRequest else { return "当前直播源没有节目单地址" }
+        if failedGuide == request { return "节目单更新失败，可重试" }
+        if loadedGuide?.url == request.url { return "节目单已载入" }
+        return "正在加载节目单…"
+    }
+
+    func restore() async {
+        guard !ready else { return }
+        loadError = nil
+        do {
+            sources = try await storage.load()
+            let saved = defaults.string(forKey: "activeSource").flatMap { UUID(uuidString: $0) }
+            selectSource(saved)
+            ready = true
+        } catch {
+            loadError = "读取本地直播源失败"
+        }
+    }
+
+    func importSource(from url: URL, name: String, refreshing source: PlaylistSource? = nil) async throws {
+        guard !editingSources else { return }
+        editingSources = true
+        defer { editingSources = false }
+
+        let playlist = try await Playlist.load(from: url)
+        let existing = source ?? sources.first { $0.address == url }
+        let enteredName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suggestedName = url.deletingPathExtension().lastPathComponent
+        let defaultName = suggestedName.isEmpty ? url.host ?? "直播源" : suggestedName
+        let updated = PlaylistSource(id: existing?.id ?? UUID(),
+                                     name: enteredName.isEmpty ? existing?.name ?? defaultName : enteredName,
+                                     address: url.isFileURL ? nil : url, playlist: playlist)
+        var updatedSources = sources
+        if let index = updatedSources.firstIndex(where: { $0.id == updated.id }) {
+            updatedSources[index] = updated
+        } else {
+            updatedSources.append(updated)
+        }
+        try await storage.save(updatedSources)
+        sources = updatedSources
+        if source == nil || updated.id == activeSourceID { selectSource(updated.id) }
+    }
+
+    func removeSource(_ source: PlaylistSource) async throws {
+        guard !editingSources else { return }
+        editingSources = true
+        defer { editingSources = false }
+        let remaining = sources.filter { $0.id != source.id }
+        try await storage.save(remaining)
+        sources = remaining
+        defaults.removeObject(forKey: "channel.\(source.id.uuidString)")
+        if activeSourceID == source.id { selectSource(nil) }
+    }
+
+    func selectSource(_ id: UUID?) {
+        let source = sources.first { $0.id == id } ?? sources.first
+        activeSourceID = source?.id
+        defaults.set(source?.id.uuidString, forKey: "activeSource")
+        guard let source else { channel = nil; return }
+        let lastURL = defaults.string(forKey: "channel.\(source.id.uuidString)")
+        let channels = source.playlist.channels
+        let previous = channels.first { $0.url.absoluteString == lastURL }
+        if let selected = previous ?? channels.first { tune(selected) }
+    }
+
+    func tune(_ channel: Channel) {
+        self.channel = channel
+        if let activeSourceID {
+            defaults.set(channel.url.absoluteString, forKey: "channel.\(activeSourceID.uuidString)")
+        }
+        history = Array(([channel.url] + history.filter { $0 != channel.url }).prefix(30))
+        defaults.set(history.map(\.absoluteString), forKey: "history")
+    }
+
+    func step(_ offset: Int) {
+        let channels = self.channels
+        guard !channels.isEmpty, let channel else { return }
+        let index = (channel.number - 1 + offset + channels.count) % channels.count
+        tune(channels[index])
+    }
+
+    func toggleFavorite(_ channel: Channel) {
+        if favorites.remove(channel.url) == nil { favorites.insert(channel.url) }
+        defaults.set(favorites.map(\.absoluteString), forKey: "favorites")
+    }
+
+    func setGuideAddress(_ value: String) throws {
+        let address = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard address.isEmpty || httpAddress(address) != nil else { throw IPTVError.invalidAddress }
+        guideAddress = address
+        defaults.set(address, forKey: "guideAddress")
+        refreshGuide()
+    }
+
+    func refreshGuide() { guideRevision += 1 }
+
+    func loadGuide(_ request: GuideRequest) async {
+        while !Task.isCancelled && guideRequest == request {
+            failedGuide = nil
+            do {
+                let schedule = try await ProgrammeGuide.load(from: request.url)
+                guard !Task.isCancelled, guideRequest == request else { return }
+                loadedGuide = (request.url, schedule)
+            } catch {
+                guard !Task.isCancelled, guideRequest == request else { return }
+                failedGuide = request
+            }
+            let delay = failedGuide == request ? 900 : 6 * 3600
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+        }
+    }
+
+    func programmes(for channel: Channel) -> [Programme] {
+        guard let loadedGuide, loadedGuide.url == guideRequest?.url else { return [] }
+        return loadedGuide.guide.schedule(for: channel, preferName: preferGuideName)
+    }
+}

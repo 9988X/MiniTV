@@ -349,6 +349,7 @@ final class NativeTSPlayer {
     }
 
     private static let audioWaitTimeout: TimeInterval = 2
+    private static let bufferRefillRate: Float = 0.94
 
     private let picture = AVSampleBufferDisplayLayer()
     private let audio = AVSampleBufferAudioRenderer()
@@ -357,6 +358,7 @@ final class NativeTSPlayer {
     private lazy var videoQueue = RendererQueue(picture)
     private lazy var audioQueue = RendererQueue(audio)
     private var input: LiveStreamInput?
+    private var usesLiveRateControl = false
     private var hasVideo = true
     private var hasAudio = false
     private var hasAudioRenderer = false
@@ -398,6 +400,8 @@ final class NativeTSPlayer {
     }
 
     func start(url: URL) {
+        usesLiveRateControl = ["rtsp", "udp", "rtp"].contains(url.scheme?.lowercased() ?? "")
+        if usesLiveRateControl { audio.audioTimePitchAlgorithm = .timeDomain }
         let reader = TSSampleReader()
         let delivery = self.delivery
         let consume: @MainActor (NativeTSEvent, SampleDelivery.Slot) -> Void = { [weak self] in self?.consume($0, slot: $1) }
@@ -521,16 +525,22 @@ final class NativeTSPlayer {
         let time = resumeTime ?? synchronizer.currentTime()
         let end = playableUntil(at: now)
         let lead = end.isNumeric ? CMTimeGetSeconds(end - time) : 0
+        let refilling = resumeTime != nil || synchronizer.rate == Self.bufferRefillRate
+        let refillThreshold = refilling ? 1.0 : 0.667
+        let shouldRefill = usesLiveRateControl && endAt == nil && lead < refillThreshold
+        let rate: Float = shouldRefill ? Self.bufferRefillRate : 1
         if resumeTime != nil {
             let minimumBuffer = startedClock ? 0.8 : 0.5
             if lead >= minimumBuffer || endAt != nil {
-                synchronizer.setRate(1, time: time)
+                synchronizer.setRate(rate, time: time)
                 startedClock = true
                 resumeTime = nil
             }
         } else if lead <= 0 && endAt == nil {
             resumeTime = time
             synchronizer.setRate(0, time: time)
+        } else if synchronizer.rate != rate {
+            synchronizer.rate = rate
         }
     }
 

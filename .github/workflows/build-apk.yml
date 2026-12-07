@@ -22,9 +22,6 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Install Android SDK
-        run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
-
       - name: Build Release APK
         shell: bash
         env:
@@ -38,7 +35,9 @@ jobs:
             printf '%s' "$MINITV_KEYSTORE_BASE64" | base64 --decode > keystore/minitv.jks
             unset MINITV_KEYSTORE_BASE64
           fi
-          bash ./gradlew --no-daemon :app:assembleRelease "-PminitvVersionOffset=$GITHUB_RUN_NUMBER"
+          # Run 1 stopped before building an APK. Run 2 starts at 1.4.1.
+          version_offset=$((GITHUB_RUN_NUMBER - 1))
+          bash ./gradlew --no-daemon :app:assembleRelease "-PminitvVersionOffset=$version_offset"
 
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

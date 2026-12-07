@@ -538,7 +538,7 @@ struct PlaybackDetails: View {
         let schedule = library.programmes(for: channel)
         let current = schedule.last { $0.isOnAir(at: date) }
         let upcoming = Array(schedule.lazy.filter { $0.start > date }.prefix(4))
-        VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Image(systemName: "dot.radiowaves.left.and.right")
                     .foregroundStyle(.tint)

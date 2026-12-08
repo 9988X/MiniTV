@@ -291,8 +291,11 @@ class SettingsPanel(
         card {
             val src = repo.activeSource
             row("切换直播源", null, src?.let { "${it.name} · ${it.count} 个" } ?: "未导入") { pickSource() }
-            row("刷新直播源", "重新拉取并解析，带 ETag 条件请求", if (sourceRefreshing) "正在更新…" else "立即刷新") { refreshSource() }
-            row("导入直播源", "m3u / m3u8 / txt，支持局域网共享地址", "＋ 添加") { onAddSource() }
+            if (src == null || src.url.isNotEmpty()) {
+                val detail = if (src?.isDocument == true) "重新读取原文件" else "重新拉取并解析播放列表"
+                row("刷新直播源", detail, if (sourceRefreshing) "正在更新…" else "立即刷新") { refreshSource() }
+            }
+            row("导入直播源", "支持 M3U、M3U8、TXT 文件及播放列表地址", "＋ 添加") { onAddSource() }
             row("删除直播源", null, if (repo.sources.isEmpty()) "暂无播放源" else "选择") {
                 pickSource(forDeletion = true)
             }
@@ -465,7 +468,7 @@ class SettingsPanel(
     private fun confirmSourceDeletion(source: Source) {
         activity.settingsDialog()
             .setTitle("删除直播源")
-            .setMessage("确定删除「${sourceLabel(source)}」？\n${source.url}")
+            .setMessage("确定删除「${sourceLabel(source)}」？" + if (source.isLocalFile) "" else "\n${source.url}")
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.delete) { _, _ ->
                 val active = repo.activeSourceId
@@ -848,7 +851,7 @@ class SettingsPanel(
 
     private fun refreshSource() {
         if (sourceRefreshing) return
-        val url = repo.activeSource?.url ?: run {
+        val url = repo.activeSource?.url?.takeIf { it.isNotEmpty() } ?: run {
             onToast("还没有导入播放源")
             return
         }

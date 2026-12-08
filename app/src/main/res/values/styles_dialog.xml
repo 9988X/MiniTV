@@ -10,6 +10,7 @@
         <item name="android:dialogPreferredPadding">20dp</item>
         <item name="android:buttonBarPositiveButtonStyle">@style/MobileDialogAction.Positive</item>
         <item name="android:buttonBarNegativeButtonStyle">@style/MobileDialogAction</item>
+        <item name="android:buttonBarNeutralButtonStyle">@style/MobileDialogAction</item>
     </style>
 
     <style name="TvDialogTheme" parent="MobileDialogTheme">

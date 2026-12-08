@@ -1,7 +1,9 @@
 package com.minitv.live.ui
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -41,6 +43,8 @@ import com.minitv.live.util.Sniffer
 import com.minitv.live.util.StreamKind
 import com.minitv.live.util.WsaHevc
 import kotlin.math.roundToInt
+
+private const val PICK_SOURCE_FILE = 1
 
 /**
  * 唯一的界面：视频铺满全屏。
@@ -91,6 +95,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     private lateinit var drawer: ChannelDrawer
     private lateinit var info: PlayInfoPanel
     private lateinit var settings: SettingsPanel
+    private var addSourceDialog: AddSourceDialog? = null
 
     private var isTv = false
     private var tvUiDensityDpi = 0
@@ -567,11 +572,33 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     }
 
     private fun showAddSource() {
-        AddSourceDialog(this, repo) {
+        if (addSourceDialog?.isShowing == true) return
+        addSourceDialog = AddSourceDialog(this, repo, ::pickSourceFile) {
             settings.refresh()
             setStatus("正在载入频道…")
             loadData(first = false)
-        }.show()
+        }.also { it.show() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickSourceFile() {
+        val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        // Android TV 的 DocumentsStub 会直接关闭，无法让用户选择文件。
+        if (isTv && picker.resolveActivity(packageManager)?.packageName == "com.android.tv.frameworkpackagestubs") {
+            throw ActivityNotFoundException()
+        }
+        startActivityForResult(picker, PICK_SOURCE_FILE)
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_SOURCE_FILE || resultCode != RESULT_OK) return
+        showAddSource()
+        addSourceDialog?.importFile(data?.data)
     }
 
     // ------------------------------------------------------------ 播放
@@ -1400,6 +1427,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
+        addSourceDialog?.dismiss()
         portraitLayout?.detach()
         landscapeLayout?.detach()
         clearFrozen()

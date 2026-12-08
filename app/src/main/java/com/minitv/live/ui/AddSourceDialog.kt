@@ -1,8 +1,11 @@
 package com.minitv.live.ui
 
 import android.app.Activity
-import android.app.Dialog
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.DialogInterface
+import android.net.Uri
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.EditText
@@ -16,33 +19,69 @@ import com.minitv.live.util.UiForm
 class AddSourceDialog(
     private val activity: Activity,
     private val repo: Repo,
+    private val onPickFile: () -> Unit,
     private val onImported: () -> Unit
 ) {
 
-    private var dialog: Dialog? = null
+    private var dialog: AlertDialog? = null
     private var imported = false
     private var inspection: SourceDoctor.Inspection? = null
     private var inspectionGeneration = 0
+    val isShowing: Boolean get() = dialog?.isShowing == true
 
     fun show() {
         val builder = activity.settingsDialog()
         val view = LayoutInflater.from(builder.context).inflate(R.layout.dialog_mobile_input, null)
         val et = view.findViewById<EditText>(R.id.etUrl).apply { hint = "https://example.com/list.m3u" }
         view.findViewById<TextView>(R.id.dialogInputDescription).apply {
-            text = "输入 m3u / m3u8 / txt 播放列表地址。"
+            text = "粘贴播放列表地址，或选择 M3U、M3U8、TXT 文件。"
             visibility = View.VISIBLE
         }
         val d = builder.setTitle("添加直播源")
             .setView(view)
+            .setNeutralButton("从文件导入", null)
             .setNegativeButton("取消", null)
             .setPositiveButton("导入", null)
             .create()
         track(d)
         d.showSettingsDialog(activity)
-        bindImport(et, view.findViewById(R.id.tvMsg), d.getButton(DialogInterface.BUTTON_POSITIVE))
+        val msg = view.findViewById<TextView>(R.id.tvMsg)
+        d.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val url = et.text.toString().trim()
+            if (url.isEmpty()) {
+                showMessage(msg, "请先填写列表地址")
+                return@setOnClickListener
+            }
+            doImport(d, "正在拉取并解析列表…") { repo.import(url, force = true, cb = it) }
+        }
+        d.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener {
+            try {
+                onPickFile()
+            } catch (_: ActivityNotFoundException) {
+                val message = if (UiForm.isTv(activity)) {
+                    "这台电视没有文件选择器。可扫描设置页的二维码，从手机导入文件。"
+                } else {
+                    "设备没有可用的文件选择器。"
+                }
+                showMessage(msg, message)
+            }
+        }
     }
 
-    private fun track(d: Dialog) {
+    fun importFile(uri: Uri?) {
+        val d = dialog ?: return
+        if (uri?.scheme != ContentResolver.SCHEME_CONTENT) {
+            showMessage(d.findViewById(R.id.tvMsg), "无法读取所选文件，请重新选择")
+            return
+        }
+        doImport(d, "正在读取并解析文件…") { repo.importDocument(uri, it) }
+    }
+
+    fun dismiss() {
+        dialog?.dismiss()
+    }
+
+    private fun track(d: AlertDialog) {
         dialog = d
         d.setCanceledOnTouchOutside(true)
         d.setOnDismissListener {
@@ -54,34 +93,32 @@ class AddSourceDialog(
         }
     }
 
-    private fun bindImport(et: EditText, msg: TextView, button: View) {
-        button.setOnClickListener {
-            val url = et.text.toString().trim()
-            msg.visibility = View.VISIBLE
-            if (url.isEmpty()) {
-                msg.text = "请先填写列表地址"
-                return@setOnClickListener
-            }
-            doImport(url, msg, button)
-        }
+    private fun showMessage(view: TextView, message: String) {
+        view.text = message
+        view.visibility = View.VISIBLE
     }
 
-    private fun doImport(url: String, msgView: TextView, button: View) {
-        msgView.text = "正在拉取并解析列表…"
-        button.isEnabled = false
+    private fun doImport(d: AlertDialog, progress: String, start: (Repo.ImportCallback) -> Unit) {
+        val msgView = d.findViewById<TextView>(R.id.tvMsg)
+        val importUrl = d.getButton(DialogInterface.BUTTON_POSITIVE)
+        val importFile = d.getButton(DialogInterface.BUTTON_NEUTRAL)
+        showMessage(msgView, progress)
+        importUrl.isEnabled = false
+        importFile.isEnabled = false
 
-        repo.import(url, null, force = true) { ok, message, _ ->
-            if (activity.isDestroyed || activity.isFinishing) return@import
+        start { ok, message, _ ->
+            if (activity.isDestroyed || activity.isFinishing) return@start
             if (dialog == null) {
                 if (ok) onImported()
-                return@import
+                return@start
             }
             if (ok) imported = true
-            if (dialog?.isShowing != true) return@import
+            if (!isShowing) return@start
             if (!ok) {
-                button.isEnabled = true
+                importUrl.isEnabled = true
+                importFile.isEnabled = true
                 msgView.text = message
-                return@import
+                return@start
             }
             verifySource(message, msgView)
         }

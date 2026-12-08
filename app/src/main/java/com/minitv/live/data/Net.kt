@@ -1,6 +1,7 @@
 package com.minitv.live.data
 
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -25,6 +26,7 @@ object Net {
 
     const val CONNECT_TIMEOUT = 6000
     const val READ_TIMEOUT = 12000
+    internal const val MAX_PLAYLIST_BYTES = 24 * 1024 * 1024
 
     class Result(
         val body: String?,
@@ -53,7 +55,7 @@ object Net {
         lastModified: String? = null,
         connectTimeout: Int = CONNECT_TIMEOUT,
         readTimeout: Int = READ_TIMEOUT,
-        maxBytes: Int = 24 * 1024 * 1024
+        maxBytes: Int = MAX_PLAYLIST_BYTES
     ): Result {
         val r = fetchBytes(url, etag, lastModified, connectTimeout, readTimeout, maxBytes)
         if (r.body == null) {
@@ -75,7 +77,7 @@ object Net {
         lastModified: String? = null,
         connectTimeout: Int = CONNECT_TIMEOUT,
         readTimeout: Int = READ_TIMEOUT,
-        maxBytes: Int = 24 * 1024 * 1024
+        maxBytes: Int = MAX_PLAYLIST_BYTES
     ): BytesResult {
         var conn: HttpURLConnection? = null
         try {
@@ -173,7 +175,10 @@ object Net {
         }
     }
 
-    private fun readAll(input: InputStream, maxBytes: Int): ByteArray {
+    internal fun readPlaylistText(input: InputStream, maxBytes: Int = MAX_PLAYLIST_BYTES): String =
+        decode(readAll(input, maxBytes, rejectOverflow = true))
+
+    private fun readAll(input: InputStream, maxBytes: Int, rejectOverflow: Boolean = false): ByteArray {
         val out = ByteArrayOutputStream(64 * 1024)
         val buf = ByteArray(32 * 1024)
         var total = 0
@@ -182,7 +187,10 @@ object Net {
                 val n = ins.read(buf)
                 if (n <= 0) break
                 total += n
-                if (total > maxBytes) break
+                if (total > maxBytes) {
+                    if (rejectOverflow) throw IOException("文件过大")
+                    break
+                }
                 out.write(buf, 0, n)
             }
         }

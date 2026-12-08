@@ -8,6 +8,7 @@ import androidx.media3.common.MediaLibraryInfo
 import com.minitv.live.BuildConfig
 import com.minitv.live.data.Channel
 import com.minitv.live.data.M3uParser
+import com.minitv.live.data.Net
 import com.minitv.live.data.Repo
 import com.minitv.live.data.ThemeColor
 import com.minitv.live.ui.LogoLoader
@@ -237,19 +238,26 @@ class ConfigServer(
                     contentLength = line.substring(i + 1).trim().toIntOrNull() ?: 0
                 }
             }
-            val body = ByteArray(contentLength.coerceIn(0, MAX_BODY))
-            var off = 0
-            while (off < body.size) {
-                val n = input.read(body, off, body.size - off)
-                if (n < 0) return
-                off += n
-            }
-
             val q = target.indexOf('?')
             val path = (if (q >= 0) target.substring(0, q) else target).trimEnd('/').ifEmpty { "/" }
             val params = parseQuery(if (q >= 0) target.substring(q + 1) else "")
+            val uploading = path == "/api/source-file" && method == "POST"
+            val maxBody = if (uploading) Net.MAX_PLAYLIST_BYTES else MAX_BODY
+            val res = when {
+                uploading && params["k"] != key -> route(method, path, params, ByteArray(0))
+                contentLength > maxBody -> Res.json(413, err(if (uploading) "文件过大" else "请求内容过大"))
+                else -> {
+                    val body = ByteArray(contentLength.coerceAtLeast(0))
+                    var off = 0
+                    while (off < body.size) {
+                        val n = input.read(body, off, body.size - off)
+                        if (n < 0) return
+                        off += n
+                    }
+                    route(method, path, params, body)
+                }
+            }
 
-            val res = route(method, path, params, body)
             writeResponse(output, res)
             output.flush()
         } catch (ignored: Exception) {
@@ -303,6 +311,7 @@ class ConfigServer(
         403 -> "Forbidden"
         404 -> "Not Found"
         405 -> "Method Not Allowed"
+        413 -> "Payload Too Large"
         else -> "Internal Server Error"
     }
 
@@ -324,6 +333,12 @@ class ConfigServer(
                 "/api/channels" -> if (method == "GET") return Res.json(200, channelsJson(p))
                 "/api/source" -> if (method == "POST") {
                     val (o, s) = sourceAction(JSONObject(String(body, Charsets.UTF_8)))
+                    return Res.json(s, o)
+                }
+                "/api/source-file" -> if (method == "POST") {
+                    if (body.isEmpty()) return Res.json(400, err("文件为空"))
+                    val name = p["name"]?.trim()?.take(255)?.ifEmpty { null } ?: "本地直播源"
+                    val (o, s) = importPlaylist { repo.importUploadedPlaylist(name, body, it) }
                     return Res.json(s, o)
                 }
                 "/api/settings" -> if (method == "POST") {
@@ -386,7 +401,8 @@ class ConfigServer(
             arr.put(JSONObject().apply {
                 put("id", s.id)
                 put("name", s.name)
-                put("url", s.url)
+                put("url", if (s.isLocalFile) "" else s.url)
+                put("canRefresh", s.url.isNotEmpty())
                 put("count", s.count)
                 put("active", s.id == active)
                 put("updatedAt", s.updatedAt)
@@ -457,6 +473,15 @@ class ConfigServer(
         main.post { onSourcesChanged() }
     }
 
+    private fun importPlaylist(start: (Repo.ImportCallback) -> Unit): Pair<JSONObject, Int> {
+        val pending = Pending<Triple<Boolean, String, Int>>()
+        start { success, message, count -> pending.complete(Triple(success, message, count)) }
+        val (success, message, count) = pending.await() ?: return fail("导入超时，请稍后刷新页面查看")
+        if (!success) return fail(message)
+        notifySources()
+        return ok { put("message", message); put("count", count) } to 200
+    }
+
     private fun sourceAction(req: JSONObject): Pair<JSONObject, Int> {
         val act = req.optString("act", "")
         val id = req.optLong("id", 0L)
@@ -467,16 +492,9 @@ class ConfigServer(
                 } else {
                     repo.sources.firstOrNull { it.id == id }?.url ?: return fail("源不存在")
                 }
-                if (url.isEmpty()) return fail("地址不能为空")
+                if (url.isEmpty()) return fail(if (act == "add") "地址不能为空" else "请重新选择文件导入")
                 val name = req.optString("name", "").trim().ifEmpty { null }
-                val pending = Pending<Triple<Boolean, String, Int>>()
-                repo.import(url, name, force = true) { success, message, count ->
-                    pending.complete(Triple(success, message, count))
-                }
-                val (success, message, count) = pending.await() ?: return fail("拉取超时，请稍后刷新页面查看")
-                if (!success) return fail(message)
-                notifySources()
-                return ok { put("message", message); put("count", count) } to 200
+                return importPlaylist { repo.import(url, name, force = true, cb = it) }
             }
             "activate" -> {
                 val src = repo.sources.firstOrNull { it.id == id } ?: return fail("源不存在")

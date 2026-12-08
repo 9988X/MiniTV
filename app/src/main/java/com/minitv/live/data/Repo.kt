@@ -1,14 +1,18 @@
 package com.minitv.live.data
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
-import android.util.Log
 import android.os.Looper
+import android.provider.OpenableColumns
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.concurrent.Executors
 
 data class Source(
@@ -21,7 +25,10 @@ data class Source(
     val count: Int = 0,
     /** 列表头里的 x-tvg-url / url-tvg：节目单地址跟着列表走，换源不会串 */
     val tvgUrl: String? = null
-)
+) {
+    val isDocument: Boolean get() = url.startsWith("content://")
+    val isLocalFile: Boolean get() = isDocument || url.isEmpty()
+}
 
 /**
  * 本地存储。频道表用 TSV 文件而不是 JSON / 数据库：
@@ -56,7 +63,9 @@ class Repo(private val context: Context) {
 
     // ---------------------------------------------------------------- 启动加载
 
+    @Synchronized
     fun loadFromDisk(): Boolean {
+        val previousEpgUrl = epgUrl
         sources = readSources()
         val active = sources.firstOrNull { it.id == activeSourceId } ?: sources.firstOrNull()
         if (active == null) {
@@ -65,7 +74,10 @@ class Repo(private val context: Context) {
         }
         activeSourceId = active.id
         // 节目单跟着列表走：优先用这个列表头里的地址，老版本没存过就退回全局值
-        tvgUrl = active.tvgUrl ?: tvgUrl
+        if (!active.isLocalFile) tvgUrl = active.tvgUrl ?: tvgUrl
+        val nextEpgUrl = epgUrl
+        if (epg?.url != nextEpgUrl) epg = null
+        if (previousEpgUrl != nextEpgUrl) lastEpgAttempt = 0L
         val file = listFile(active.id)
         if (!file.exists()) {
             clearChannels()
@@ -81,8 +93,8 @@ class Repo(private val context: Context) {
         return true
     }
 
+    @Synchronized
     fun setActive(id: Long) {
-        activeSourceId = id
         prefs.edit().putLong("active_source", id).apply()
         loadFromDisk()
     }
@@ -100,6 +112,10 @@ class Repo(private val context: Context) {
     fun import(url: String, name: String? = null, force: Boolean = false, cb: ImportCallback) {
         io.execute {
             val existing = sources.firstOrNull { it.url == url }
+            if (existing?.isDocument == true) {
+                importDocument(Uri.parse(url), existing, persistAccess = false, cb)
+                return@execute
+            }
             val etag = if (force) null else existing?.etag
             val lm = if (force) null else existing?.lastModified
 
@@ -122,67 +138,137 @@ class Repo(private val context: Context) {
                 post { cb.onDone(false, "内容为空", 0) }
                 return@execute
             }
-            val parsed = try { M3uParser.parse(text, 1) } catch (e: Exception) {
-                post { cb.onDone(false, "解析失败：${e.message}", 0) }
-                return@execute
-            }
-            if (parsed.channels.isEmpty()) {
-                post { cb.onDone(false, "没有解析到频道，确认是 m3u / txt 列表", 0) }
-                return@execute
-            }
-
-            val id = existing?.id ?: System.currentTimeMillis()
-            writeChannels(listFile(id), parsed.channels)
-            val src = Source(
-                id = id,
-                name = name ?: existing?.name ?: deriveName(url, text),
+            val source = Source(
+                id = existing?.id ?: 0L,
+                name = name ?: existing?.name ?: deriveName(url),
                 url = url,
                 etag = res.etag,
                 lastModified = res.lastModified,
-                updatedAt = System.currentTimeMillis(),
-                count = parsed.channels.size,
-                tvgUrl = parsed.tvgUrl ?: existing?.tvgUrl
+                tvgUrl = existing?.tvgUrl
             )
-            val newList = sources.filterNot { it.id == id } + src
-            sources = newList
-            prefs.edit().putString("sources", encodeSources(newList)).apply()
-            activeSourceId = id
-            prefs.edit().putLong("active_source", id).apply()
-            if (parsed.tvgUrl != null) {
-                tvgUrl = parsed.tvgUrl
-                prefs.edit().putString("tvg_url", parsed.tvgUrl).apply()
-                // 节目单地址变了：旧缓存作废，下次进播放页会重新拉
-                if (epg?.url != parsed.tvgUrl) { epg = null; prefs.edit().remove("epg_checked").apply() }
-            }
-
-            channels = parsed.channels
-            groups = parsed.groups
-            post { cb.onDone(true, "导入 ${parsed.channels.size} 个频道", parsed.channels.size) }
+            savePlaylist(text, source, cb)
         }
+    }
+
+    fun importDocument(uri: Uri, cb: ImportCallback) {
+        io.execute {
+            val existing = sources.firstOrNull { it.url == uri.toString() }
+            importDocument(uri, existing, persistAccess = true, cb)
+        }
+    }
+
+    fun importUploadedPlaylist(name: String, bytes: ByteArray, cb: ImportCallback) {
+        io.execute {
+            savePlaylist(Net.decode(bytes), Source(id = 0L, name = name, url = ""), cb)
+        }
+    }
+
+    private fun importDocument(uri: Uri, existing: Source?, persistAccess: Boolean, cb: ImportCallback) {
+        val resolver = context.contentResolver
+        val text = try {
+            resolver.openInputStream(uri)?.let { Net.readPlaylistText(it) }
+                ?: throw FileNotFoundException()
+        } catch (_: FileNotFoundException) {
+            post { cb.onDone(false, "找不到原文件，请重新选择文件导入", 0) }
+            return
+        } catch (e: SecurityException) {
+            post { cb.onDone(false, "无法访问原文件，请重新选择文件导入", 0) }
+            return
+        } catch (e: Exception) {
+            post { cb.onDone(false, "读取文件失败：${e.message ?: "文件不可用"}", 0) }
+            return
+        }
+        val source = Source(existing?.id ?: 0L, existing?.name ?: documentName(uri), uri.toString())
+        if (savePlaylist(text, source, cb) && persistAccess) {
+            try {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // 仅授予临时权限的文件也可以导入，已解析的频道表保存在应用内。
+            }
+        }
+    }
+
+    private fun documentName(uri: Uri): String {
+        val name = try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+        return name?.takeIf { it.isNotBlank() } ?: "本地直播源"
+    }
+
+    @Synchronized
+    private fun savePlaylist(text: String, source: Source, cb: ImportCallback): Boolean {
+        val parsed = try { M3uParser.parse(text, 1) } catch (e: Exception) {
+            post { cb.onDone(false, "解析失败：${e.message}", 0) }
+            return false
+        }
+        val count = parsed.channels.size
+        if (count == 0) {
+            post { cb.onDone(false, "没有解析到频道，请确认是 M3U、M3U8 或 TXT 播放列表", 0) }
+            return false
+        }
+
+        val now = System.currentTimeMillis()
+        val id = if (source.id != 0L) source.id else maxOf(now, (sources.maxOfOrNull { it.id } ?: 0L) + 1)
+        if (!writeChannels(listFile(id), parsed.channels)) {
+            post { cb.onDone(false, "无法保存播放列表，请检查剩余存储空间", 0) }
+            return false
+        }
+
+        val previousEpgUrl = epgUrl
+        val src = source.copy(id = id, updatedAt = now, count = count, tvgUrl = parsed.tvgUrl ?: source.tvgUrl)
+        sources = sources.filterNot { it.id == id } + src
+        activeSourceId = id
+        val edit = prefs.edit().putString("sources", encodeSources(sources)).putLong("active_source", id)
+        if (!src.isLocalFile && parsed.tvgUrl != null) {
+            tvgUrl = parsed.tvgUrl
+            edit.putString("tvg_url", tvgUrl)
+        }
+        val nextEpgUrl = epgUrl
+        if (nextEpgUrl != previousEpgUrl) {
+            if (epg?.url != nextEpgUrl) epg = null
+            lastEpgAttempt = 0L
+            edit.remove("epg_checked")
+        }
+        edit.apply()
+
+        channels = parsed.channels
+        groups = parsed.groups
+        post { cb.onDone(true, "导入 $count 个频道", count) }
+        return true
     }
 
     fun removeSource(id: Long, cb: () -> Unit = {}) {
         io.execute {
-            val wasActive = activeSourceId == id
-            val previousEpgUrl = epgUrl
-            val remaining = sources.filterNot { it.id == id }
-            val edit = prefs.edit().putString("sources", encodeSources(remaining))
-            if (wasActive) {
-                val next = remaining.firstOrNull()
-                edit.putLong("active_source", next?.id ?: 0L).putString("tvg_url", next?.tvgUrl)
-            }
-            edit.apply()
-            listFile(id).delete()
-            if (wasActive) {
-                loadFromDisk()
-                val nextEpgUrl = epgUrl
-                if (epg?.url != nextEpgUrl) epg = null
-                if (previousEpgUrl != nextEpgUrl) lastEpgAttempt = 0L
-            } else {
-                sources = remaining
+            val removed = removeSourceFromDisk(id)
+            if (removed?.isDocument == true) {
+                try {
+                    context.contentResolver.releasePersistableUriPermission(Uri.parse(removed.url), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: SecurityException) {
+                    // 原文件或权限可能已经被撤销。
+                }
             }
             post(cb)
         }
+    }
+
+    @Synchronized
+    private fun removeSourceFromDisk(id: Long): Source? {
+        val removed = sources.firstOrNull { it.id == id } ?: return null
+        val wasActive = activeSourceId == id
+        val remaining = sources.filterNot { it.id == id }
+        val edit = prefs.edit().putString("sources", encodeSources(remaining))
+        if (wasActive) {
+            val next = remaining.firstOrNull()
+            edit.putLong("active_source", next?.id ?: 0L).putString("tvg_url", next?.tvgUrl)
+        }
+        edit.apply()
+        listFile(id).delete()
+        if (wasActive) loadFromDisk() else sources = remaining
+        return removed
     }
 
     private fun reloadInternal(id: Long) {
@@ -270,7 +356,8 @@ class Repo(private val context: Context) {
         get() {
             val o = epgUrlOverride
             if (o.isNotBlank()) return o
-            return (activeSource?.tvgUrl ?: tvgUrl)?.ifBlank { null }
+            val source = activeSource
+            return (source?.tvgUrl ?: tvgUrl.takeUnless { source?.isLocalFile == true })?.ifBlank { null }
         }
 
     /** 节目单缓存过期时间：6 小时；另外数据覆盖不到「现在 +30 分钟」也算过期 */
@@ -561,9 +648,10 @@ class Repo(private val context: Context) {
         groups = listOf(M3uParser.ALL)
     }
 
-    private fun writeChannels(file: File, list: List<Channel>) {
-        try {
-            BufferedWriter(file.writer(Charsets.UTF_8), 128 * 1024).use { w ->
+    private fun writeChannels(file: File, list: List<Channel>): Boolean {
+        val tmp = File(dir, "${file.name}.tmp")
+        return try {
+            BufferedWriter(tmp.writer(Charsets.UTF_8), 128 * 1024).use { w ->
                 val sb = StringBuilder(256)
                 for (c in list) {
                     sb.setLength(0)
@@ -577,8 +665,11 @@ class Repo(private val context: Context) {
                     w.write(sb.toString())
                 }
             }
-        } catch (e: Exception) {
-            // 磁盘满等极端情况：忽略，内存里仍有数据
+            tmp.renameTo(file)
+        } catch (_: Exception) {
+            false
+        } finally {
+            tmp.delete()
         }
     }
 
@@ -656,7 +747,7 @@ class Repo(private val context: Context) {
         }
     }
 
-    private fun deriveName(url: String, text: String): String {
+    private fun deriveName(url: String): String {
         val host = try { java.net.URI(url).host ?: url } catch (e: Exception) { url }
         return host.removePrefix("www.")
     }

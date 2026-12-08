@@ -46,7 +46,7 @@ internal fun AlertDialog.showSettingsDialog(activity: Activity) {
     fitWidth()
     val isTv = UiForm.isTv(activity)
     val accent = (activity.application as App).repo.themeColor.accent(activity, portrait = true)
-    for (which in listOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE)) {
+    for (which in listOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_NEUTRAL)) {
         val button = getButton(which) ?: continue
         when {
             !isTv -> {

@@ -4,8 +4,10 @@ import com.minitv.live.data.M3uParser
 import com.minitv.live.data.Net
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.nio.charset.Charset
 
 /**
@@ -183,5 +185,17 @@ class M3uParserTest {
             "#EXTM3U\n#EXTINF:-1,A\nhttp://a/1\n".toByteArray(Charsets.UTF_8)
         val text = Net.decode(bytes, null)
         assertTrue(text.startsWith("#EXTM3U"))
+    }
+
+    @Test
+    fun `本地文件按原编码导入并拒绝超出大小上限的文件`() {
+        val bytes = "央视,#genre#\nCCTV-1 综合,http://a/1\n".toByteArray(Charset.forName("GBK"))
+        val text = Net.readPlaylistText(bytes.inputStream(), maxBytes = bytes.size)
+        val channel = M3uParser.parse(text).channels.single()
+        assertEquals("CCTV-1 综合", channel.name)
+        assertEquals("央视", channel.group)
+        assertThrows(IOException::class.java) {
+            Net.readPlaylistText(bytes.inputStream(), maxBytes = bytes.size - 1)
+        }
     }
 }

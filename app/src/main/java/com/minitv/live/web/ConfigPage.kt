@@ -1,5 +1,6 @@
 package com.minitv.live.web
 
+import com.minitv.live.data.Net
 import com.minitv.live.data.ThemeColor
 
 /** 配置页的 HTML（手机浏览器里打开）。单文件、无外部依赖，断网也能打开。 */
@@ -85,9 +86,13 @@ background:#eef1f5;color:#111820;padding:10px 14px;border-radius:10px;pointer-ev
 <main id="settings" hidden><fieldset id="controls" aria-label="设备设置">
 <section id="live" aria-label="直播">
   <form id="sourceForm" class="card">
-    <label for="newUrl">导入直播源</label>
-    <div class="add"><input id="newUrl" inputmode="url" spellcheck="false" autocapitalize="off" placeholder="M3U / M3U8 / TXT 列表地址" required>
-      <button class="primary">导入</button></div>
+    <div class="field"><label for="newUrl">导入直播源</label>
+      <div class="add"><input id="newUrl" inputmode="url" spellcheck="false" autocapitalize="off" placeholder="M3U / M3U8 / TXT 列表地址" required>
+        <button class="primary">导入</button></div></div>
+    <div class="field">
+      <input id="sourceFile" type="file" accept=".m3u,.m3u8,.txt" hidden>
+      <button id="chooseSourceFile" type="button">从文件导入</button>
+    </div>
   </form>
   <div class="card" id="sources"></div>
   <div class="card"><div class="row"><div class="grow"><div class="name">频道台标缓存</div><div class="meta" id="logoCache"></div></div>
@@ -189,8 +194,10 @@ async function api(path, body = null, params = {}) {
   const query = new URLSearchParams(params);
   query.set("k", KEY);
   try {
+    const upload = body instanceof File;
     const response = await fetch(path + "?" + query, body && {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+      method: "POST", headers: {"Content-Type": upload ? "application/octet-stream" : "application/json"},
+      body: upload ? body : JSON.stringify(body)
     } || undefined);
     return await response.json();
   } catch {
@@ -215,11 +222,11 @@ function renderSources() {
     const sourceId = escapeHtml(source.id);
     return '<div class="row source"><div class="grow">' +
       '<div class="name wrap">' + escapeHtml(source.name) + (source.active ? '<span class="active">使用中</span>' : '') + '</div>' +
-      '<div class="meta wrap">' + escapeHtml(source.url) + '</div>' +
+      '<div class="meta wrap">' + escapeHtml(source.url || "本地文件") + '</div>' +
       '<div class="meta">' + source.count + ' 个频道' + (source.updatedAt ? ' · ' + stamp(source.updatedAt) : '') + '</div></div>' +
       '<div class="actions" data-source="' + sourceId + '">' +
       (source.active ? '' : '<button type="button" data-source-action="activate">启用</button>') +
-      '<button type="button" data-source-action="refresh">刷新</button>' +
+      (source.canRefresh ? '<button type="button" data-source-action="refresh">刷新</button>' : '') +
       '<button type="button" data-source-action="remove" class="danger">删除</button></div></div>';
   }).join("") || '<p class="empty">还没有导入直播源</p>';
   const cache = state.logoCache;
@@ -347,6 +354,18 @@ id("sourceForm").onsubmit = event => {
   event.preventDefault();
   const url = id("newUrl").value.trim();
   if (url) run("正在导入直播源…", () => sourceAction({act: "add", url}));
+};
+id("chooseSourceFile").onclick = () => id("sourceFile").click();
+id("sourceFile").onchange = event => {
+  const file = event.target.files[0];
+  event.target.value = "";
+  if (!file) return;
+  run("正在导入文件…", async () => {
+    if (file.size > ${Net.MAX_PLAYLIST_BYTES}) return {ok: false, error: "文件过大"};
+    const result = await api("/api/source-file", file, {name: file.name});
+    if (result.ok) await loadStatus();
+    return result;
+  });
 };
 id("sources").onclick = event => {
   const button = event.target.closest("[data-source-action]");

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
@@ -16,6 +17,7 @@ namespace MiniTV;
 
 public partial class MainWindow : Window
 {
+    private const int ZapIntervalMs = 120;
     private readonly LibraryStore store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "MiniTV", "library.json"));
     private readonly CancellationTokenSource shutdown = new();
@@ -37,6 +39,8 @@ public partial class MainWindow : Window
     private string transport = "—";
     private int? zapIndex;
     private string digitBuffer = "";
+    private long tuneKeyAt;
+    private long lastZapAt;
     private bool importing;
     private bool closing;
     private bool readyToClose;
@@ -55,7 +59,7 @@ public partial class MainWindow : Window
             else if (panel == Panel.Osd)
                 osdTimeout!.Start();
         });
-        zapTimeout = Timer(320, CommitZap);
+        zapTimeout = Timer(ZapIntervalMs, CommitZap);
         digitTimeout = Timer(1200, CommitDigits);
         toastTimeout = Timer(2600, () => Toast.Visibility = Visibility.Collapsed);
         guideClock = Timer(30_000, () =>
@@ -100,8 +104,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            playback = new Playback(Dispatcher, OnPlayback);
-            Screen.Attach(playback.Player);
+            playback = new Playback(Dispatcher, Screen, OnPlayback);
         }
         catch (Exception error) when (error is COMException or DllNotFoundException)
         {
@@ -158,21 +161,21 @@ public partial class MainWindow : Window
         }
     }
 
-    private void TuneTo(Channel channel)
+    private void TuneTo(Channel channel, long? requestedAt = null)
     {
         CancelTuneKeys();
         current = channel;
         details = null;
-        tune = new Tune(channel, library.Playback);
+        tune = new Tune(channel, library.Playback) { RequestedAt = requestedAt ?? Stopwatch.GetTimestamp() };
         transport = Playback.TransportLabel(channel.Address);
         playbackStatus = "正在连接直播…";
         SetStatus(playbackStatus, StatusActionKind.None);
+        playback?.Change(tune);
         RefreshProgramme();
         RefreshChannelInfo();
         RefreshFavorite();
         if (panel == Panel.Drawer)
             RefreshChannels(preserveSelection: true);
-        playback?.Change(tune);
     }
 
     private void OnPlayback(PlaybackUpdate update)
@@ -190,11 +193,12 @@ public partial class MainWindow : Window
             Save(library.Watch(channel));
     }
 
-    private void PickChannel(Channel channel, bool keepDrawer = false)
+    private void PickChannel(Channel channel, bool keepDrawer = false, long? requestedAt = null)
     {
+        requestedAt ??= Stopwatch.GetTimestamp();
         if (!keepDrawer && panel != Panel.Settings)
             ShowPanel(Panel.None);
-        TuneTo(channel);
+        TuneTo(channel, requestedAt);
     }
 
     private void SetStatus(string? message, StatusActionKind action)
@@ -412,7 +416,8 @@ public partial class MainWindow : Window
             new("分辨率", details?.Resolution), new("编码", details?.Codec), new("帧率", details?.FrameRate),
             new("码率", details?.Bitrate), new("解码", "Windows Media Foundation"),
             new("传输", transport), new("音频", details?.Audio), new("时长", details?.Duration),
-            new("起播", details?.Startup), new("缓冲", details?.Buffer)
+            new("起播", details?.Startup), new("缓冲", details?.Buffer),
+            new("速度", details is { } info ? $"{info.Rate:0.00}×" : null)
         };
     }
 
@@ -715,6 +720,13 @@ public partial class MainWindow : Window
         if (panel == Panel.Settings || Keyboard.Modifiers != ModifierKeys.None)
             return;
 
+        if (e.Key == Key.Enter && digitBuffer.Length > 0)
+        {
+            CommitDigits();
+            e.Handled = true;
+            return;
+        }
+
         if (panel == Panel.Drawer && e.Key is Key.Left or Key.Right or Key.Enter)
         {
             if (e.Key == Key.Enter && Channels.IsKeyboardFocusWithin && Channels.SelectedItem is ChannelRow choice)
@@ -733,7 +745,7 @@ public partial class MainWindow : Window
         {
             case Key.Up when panel is Panel.None or Panel.Osd:
             case Key.Down when panel is Panel.None or Panel.Osd:
-                QueueZap(e.Key == Key.Up ? -1 : 1);
+                QueueZap(e.Key == Key.Up ? -1 : 1, e.IsRepeat);
                 break;
             case Key.Enter when Keyboard.FocusedElement is not Button:
                 ShowPanel(Panel.Drawer);
@@ -760,7 +772,7 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void QueueZap(int direction)
+    private void QueueZap(int direction, bool isRepeat = false)
     {
         if (library.ActiveSource is not { } source || current is null)
         {
@@ -768,17 +780,25 @@ public partial class MainWindow : Window
             return;
         }
 
+        var now = Stopwatch.GetTimestamp();
+        var combine = isRepeat || zapIndex is not null || Stopwatch.GetElapsedTime(lastZapAt, now).TotalMilliseconds < ZapIntervalMs;
         var index = zapIndex ?? current.Number - 1;
         CancelTuneKeys();
+        tuneKeyAt = lastZapAt = now;
         zapIndex = (index + direction + source.Channels.Length) % source.Channels.Length;
-        ShowPanel(Panel.None);
-        zapTimeout.Start();
+        if (combine)
+        {
+            ShowPanel(Panel.None);
+            zapTimeout.Start();
+        }
+        else
+            CommitZap();
     }
 
     private void CommitZap()
     {
         if (zapIndex is { } index && library.ActiveSource is { } source)
-            PickChannel(source.Channels[index]);
+            PickChannel(source.Channels[index], requestedAt: tuneKeyAt);
     }
 
     private void QueueDigit(int digit)
@@ -792,6 +812,7 @@ public partial class MainWindow : Window
         zapTimeout.Stop();
         zapIndex = null;
         digitTimeout.Stop();
+        tuneKeyAt = Stopwatch.GetTimestamp();
         digitBuffer += digit.ToString(CultureInfo.InvariantCulture);
         var prefix = digitBuffer.TrimStart('0');
         var exact = int.TryParse(digitBuffer, out var number) && number > 0 && number <= source.Channels.Length;
@@ -810,9 +831,10 @@ public partial class MainWindow : Window
     private void CommitDigits()
     {
         var typed = digitBuffer;
+        var requestedAt = tuneKeyAt;
         CancelTuneKeys();
         if (library.ActiveSource is { } source && int.TryParse(typed, out var number) && number > 0 && number <= source.Channels.Length)
-            PickChannel(source.Channels[number - 1], panel == Panel.Drawer);
+            PickChannel(source.Channels[number - 1], panel == Panel.Drawer, requestedAt);
         else if (typed.Length > 0)
             ShowToast($"没有频道 {typed}");
     }

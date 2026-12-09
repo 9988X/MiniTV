@@ -5,7 +5,6 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
-using Windows.Media.Playback;
 using Windows.System;
 using Windows.UI.Composition;
 using Windows.UI.Composition.Desktop;
@@ -28,13 +27,18 @@ public sealed class VideoView : Grid
 
     public UIElement? Overlay { get; set; }
 
-    internal void Attach(MediaPlayer player) => host.Attach(player);
+    internal bool IsMinimized => Window.GetWindow(this)?.WindowState == WindowState.Minimized;
+
+    internal void Attach() => host.Attach();
+
+    internal bool Present(MediaPlayer player, uint width, uint height) => host.Present(player, width, height);
+
+    internal void ClearFrame() => host.ClearFrame();
 
     internal void Detach() => host.Detach();
 
     private void Align()
     {
-        host.ResizeSurface();
         if (overlayWindow is { IsVisible: true })
             NativeWindow.AlignOverlay(overlayWindow, host.Handle);
     }
@@ -87,16 +91,16 @@ public sealed class VideoView : Grid
         private DispatcherQueueController? queue;
         private Compositor? compositor;
         private DesktopWindowTarget? target;
-        private MediaPlayerSurface? surface;
         private CompositionSurfaceBrush? brush;
         private SpriteVisual? video;
-        private MediaPlayer? pendingPlayer;
+        private VideoSwapChain? frames;
+        private nint device;
         private (int Width, int Height) surfaceSize;
 
-        internal void Attach(MediaPlayer player)
+        internal void Attach()
         {
-            pendingPlayer = player;
-            if (Handle != IntPtr.Zero)
+            device = VideoSwapChain.CreateDevice();
+            if (Handle != IntPtr.Zero && compositor is null)
                 CreateSurface(Handle);
         }
 
@@ -114,9 +118,7 @@ public sealed class VideoView : Grid
             try { target = MarshalInspectable<DesktopWindowTarget>.FromAbi(targetPointer); }
             finally { Marshal.Release(targetPointer); }
 
-            surface = pendingPlayer!.GetSurface(compositor);
-            ResizeSurface();
-            brush = compositor.CreateSurfaceBrush(surface.CompositionSurface);
+            brush = compositor.CreateSurfaceBrush();
             brush.Stretch = CompositionStretch.Uniform;
             brush.HorizontalAlignmentRatio = 0.5f;
             brush.VerticalAlignmentRatio = 0.5f;
@@ -132,31 +134,61 @@ public sealed class VideoView : Grid
             target.Root = root;
         }
 
-        internal void ResizeSurface()
+        internal bool Present(MediaPlayer player, uint width, uint height)
         {
-            if (surface is null || pendingPlayer is null || Handle == IntPtr.Zero)
-                return;
+            if (compositor is null || brush is null || width == 0 || height == 0)
+                return false;
 
-            var size = NativeWindow.ClientSize(Handle);
-            if (size == surfaceSize || size.Width <= 0 || size.Height <= 0)
-                return;
+            var client = NativeWindow.ClientSize(Handle);
+            if (client.Width == 0 || client.Height == 0)
+                return false;
+            var scale = Math.Min(1, Math.Min(client.Width / (double)width, client.Height / (double)height));
+            var size = (Width: Math.Max(1, (int)Math.Round(width * scale)), Height: Math.Max(1, (int)Math.Round(height * scale)));
+            if (frames is not null && size == surfaceSize)
+                return frames.Present(player);
 
-            pendingPlayer.SetSurfaceSize(new Windows.Foundation.Size(size.Width, size.Height));
-            surfaceSize = size;
+            VideoSwapChain? next = new(compositor, device, size.Width, size.Height);
+            try
+            {
+                if (!next.Present(player))
+                    return false;
+                brush.Surface = next.Surface;
+                (frames, next) = (next, frames);
+                surfaceSize = size;
+                return true;
+            }
+            finally { next?.Dispose(); }
+        }
+
+        internal void ClearFrame()
+        {
+            if (brush is not null)
+                brush.Surface = null;
+            frames?.Dispose();
+            frames = null;
+            surfaceSize = default;
         }
 
         internal void Detach()
         {
-            pendingPlayer = null;
+            ReleaseSurface();
+            if (device != 0)
+            {
+                Marshal.Release(device);
+                device = 0;
+            }
+        }
+
+        private void ReleaseSurface()
+        {
+            ClearFrame();
             if (target is not null)
                 target.Root = null;
             video?.Dispose();
             brush?.Dispose();
-            surface?.Dispose();
             target?.Dispose();
             compositor?.Dispose();
-            (video, brush, surface, target, compositor) = (null, null, null, null, null);
-            surfaceSize = default;
+            (video, brush, target, compositor) = (null, null, null, null);
         }
 
         protected override HandleRef BuildWindowCore(HandleRef parent)
@@ -166,14 +198,14 @@ public sealed class VideoView : Grid
                 IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
             if (handle == IntPtr.Zero)
                 throw new System.ComponentModel.Win32Exception();
-            if (pendingPlayer is not null)
+            if (device != 0)
                 CreateSurface(handle);
             return new HandleRef(this, handle);
         }
 
         protected override void DestroyWindowCore(HandleRef window)
         {
-            Detach();
+            ReleaseSurface();
             DestroyWindow(window.Handle);
         }
 

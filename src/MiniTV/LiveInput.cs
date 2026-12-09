@@ -14,6 +14,7 @@ internal sealed class LiveInput
     private readonly TcpListener listener = new(IPAddress.Loopback, 0);
     private readonly string path = $"/{Guid.NewGuid():N}/live.ts";
     private readonly CancellationTokenSource stop;
+    private readonly TransportStream transport = new();
     private long bytes;
 
     public LiveInput(Pump pump, CancellationToken owner)
@@ -27,6 +28,8 @@ internal sealed class LiveInput
     public Uri Address { get; }
     public Task Completion { get; }
     public long Bytes => Interlocked.Read(ref bytes);
+
+    public TimeSpan? BufferedDuration(TimeSpan position) => transport.BufferedDuration(position);
 
     public async Task CloseAsync()
     {
@@ -63,9 +66,10 @@ internal sealed class LiveInput
 
             await pump(async (data, cancellation) =>
             {
-                await stream.WriteAsync(data, cancellation);
+                await transport.WriteAsync(stream, data, cancellation);
                 Interlocked.Add(ref bytes, data.Length);
             }, token);
+            await transport.FlushAsync(stream, token);
             return;
         }
     }

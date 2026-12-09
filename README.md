@@ -1,0 +1,39 @@
+# MiniTV for Windows
+
+MiniTV 是面向 Windows 10 22H2 和 Windows 11 x64 的 IPTV 桌面播放器。界面沿用 Android 横屏版的左侧频道抽屉、底部播放控制和右侧播放信息。界面使用 WPF，解封装和解码使用 Windows Media Foundation，画面由 Windows Composition 合成。
+
+## 使用
+
+1. 点击「导入直播源」，输入 HTTP(S) 列表地址，或选择本机的 M3U、M3U8 或分组 TXT 文件。也可以把列表文件拖到播放器。已导入的直播源可在设置中切换、刷新、移除。
+2. 打开「频道」，按全部、收藏、最近或列表自带分组浏览。收藏、观看记录和播放设置保存在 `%LOCALAPPDATA%\MiniTV`。
+3. 在「设置 → 节目单」可填写 XMLTV 地址，支持 `.xml` 和 `.xml.gz`。留空时使用当前列表的 `x-tvg-url` 或 `url-tvg`。
+
+| 操作 | 快捷键或鼠标 |
+| --- | --- |
+| 显示底部控制 | 空格或单击画面 |
+| 打开频道抽屉 | Enter 或双击画面 |
+| 在分组和频道间切换 | ← / →，用 ↑ / ↓ 选择，Enter 播放 |
+| 在播放画面换台 | ↑ / ↓、鼠标滚轮或数字键 |
+| 显示播放信息 | I 或右击画面 |
+| 打开设置 | S |
+| 切换全屏 | F11 |
+| 关闭浮层或退出全屏 | Esc |
+
+## 播放
+
+- 支持 HLS、HTTP(S) MPEG-TS、RTSP/TCP 交错 MPEG-TS（MP2T）和 UDP/RTP MPEG-TS。UDP 支持单播和组播。RTSP、UDP 和 RTP 由应用接收，提取的 TS 通过本机回环交给系统媒体栈。
+- 连续按方向键时等待 320 毫秒，只连接最后选中的频道。数字键命中唯一完整的频道号时立即换台，有更长的候选号时等待 1.2 秒。
+- 换台复用系统播放器并先关闭旧输入。直播遇到起播失败或断流会自动重连一次，也可以点击「重新播放」。
+- 可用的编码和硬件解码路径由 Windows 和显卡驱动决定。HEVC 取决于系统是否具备相应的解码器。播放设置可为 HLS、带 `.ts` 或 `.mpegts` 后缀的 HTTP 流、列表和节目单配置 User-Agent 和 Referer。
+
+## 构建
+
+安装 .NET 10 SDK 后，在仓库根目录运行以下命令。
+
+```powershell
+dotnet run --project src/MiniTV
+dotnet test MiniTV.slnx -c Release
+dotnet publish src/MiniTV -c Release -r win-x64 --self-contained -o artifacts/MiniTV-win-x64
+```
+
+自包含发布目录带有 .NET 运行时。完整解压后打开 `MiniTV.exe`，播放使用 Windows 自带的媒体组件。

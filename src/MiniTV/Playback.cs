@@ -71,17 +71,17 @@ internal sealed class Playback
 
     public void Dispose() => Player.Dispose();
 
-    private void Start(Tune tune, bool retry)
+    private void Start(Tune tune, bool retry, bool preferSamples = true)
     {
         var attempt = new Attempt(tune, TransportLabel(tune.Channel.Address), retry,
             Scheme(tune.Channel.Address) is "rtsp" or "rtsps" or "udp" or "rtp");
         active = attempt;
         publish(new PlaybackUpdate(tune, attempt.Transport, retry ? "正在重新连接…" : "正在连接直播…"));
         timer.Start();
-        _ = OpenAsync(attempt, closingInput);
+        _ = OpenAsync(attempt, closingInput, preferSamples);
     }
 
-    private async Task OpenAsync(Attempt attempt, Task previousInput)
+    private async Task OpenAsync(Attempt attempt, Task previousInput, bool preferSamples)
     {
         var token = attempt.Cancellation.Token;
         try
@@ -91,10 +91,21 @@ internal sealed class Playback
             var location = attempt.Tune.Channel.Address;
             var options = attempt.Tune.Options;
             var scheme = Scheme(location);
-            if (scheme is "rtp" or "udp")
+            if (attempt.Fast)
             {
-                attempt.Input = new LiveInput((write, ct) => LiveInput.FromDatagramsAsync(location, write, ct), token);
-                attempt.Source = MediaSource.CreateFromUri(attempt.Input.Address);
+                LiveInput.Pump pump = scheme is "rtsp" or "rtsps"
+                    ? (write, ct) => RtspInput.PumpAsync(new Uri(location), options, write, ct)
+                    : (write, ct) => LiveInput.FromDatagramsAsync(location, write, ct);
+                if (preferSamples)
+                {
+                    attempt.SampleInput = new LiveSampleInput(pump, token);
+                    attempt.Source = await attempt.SampleInput.OpenAsync();
+                }
+                else
+                {
+                    attempt.Input = new LiveInput(pump, token);
+                    attempt.Source = MediaSource.CreateFromUri(attempt.Input.Address);
+                }
             }
             else
             {
@@ -105,11 +116,6 @@ internal sealed class Playback
                     token.ThrowIfCancellationRequested();
                     attempt.Source = MediaSource.CreateFromStorageFile(file);
                     attempt.Finite = true;
-                }
-                else if (scheme is "rtsp" or "rtsps")
-                {
-                    attempt.Input = new LiveInput((write, ct) => RtspInput.PumpAsync(address, options, write, ct), token);
-                    attempt.Source = MediaSource.CreateFromUri(attempt.Input.Address);
                 }
                 else if (IsHls(address))
                 {
@@ -145,7 +151,7 @@ internal sealed class Playback
             attempt.Failed = (_, args) => dispatcher.BeginInvoke(() =>
             {
                 if (ReferenceEquals(active, attempt))
-                    Fail(attempt, attempt.Input?.Completion.Exception?.GetBaseException().Message ??
+                    Fail(attempt, attempt.InputError?.Message ??
                         $"Windows 无法播放此频道（{args.Error}）。");
             });
             attempt.Ended = (_, _) => dispatcher.BeginInvoke(() =>
@@ -154,7 +160,7 @@ internal sealed class Playback
                     return;
 
                 var duration = Player.PlaybackSession.NaturalDuration;
-                if (attempt.Finite || attempt.Input is null && duration > TimeSpan.Zero &&
+                if (attempt.Finite || attempt.Input is null && attempt.SampleInput is null && duration > TimeSpan.Zero &&
                     Player.PlaybackSession.Position >= duration - TimeSpan.FromSeconds(1))
                 {
                     Clear();
@@ -162,7 +168,7 @@ internal sealed class Playback
                 }
                 else
                 {
-                    Fail(attempt, attempt.Input?.Completion.Exception?.GetBaseException().Message ?? "直播连接已断开。");
+                    Fail(attempt, attempt.InputError?.Message ?? "直播连接已断开。");
                 }
             });
             Player.MediaFailed += attempt.Failed;
@@ -174,7 +180,8 @@ internal sealed class Playback
             Player.Play();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception error) when (error is COMException or IOException or HttpRequestException or SocketException or ArgumentException)
+        catch (Exception error) when (error is COMException or IOException or InvalidDataException or TimeoutException or
+            HttpRequestException or SocketException or ArgumentException or System.Security.Authentication.AuthenticationException)
         {
             if (ReferenceEquals(active, attempt))
                 Fail(attempt, error.Message);
@@ -243,10 +250,10 @@ internal sealed class Playback
         if (attempt.FirstFrame != 0 && Stopwatch.GetElapsedTime(attempt.LastReport, now).TotalSeconds >= 1)
             publish(new PlaybackUpdate(attempt.Tune, attempt.Transport, Details: Describe(attempt, session, now)));
 
-        if (attempt.Input?.Completion.IsFaulted == true && attempt.FirstFrame == 0)
-            Fail(attempt, attempt.Input.Completion.Exception!.GetBaseException().Message);
+        if (attempt.InputError is { } inputError && attempt.FirstFrame == 0)
+            Fail(attempt, inputError.Message);
         else if (Stopwatch.GetElapsedTime(attempt.LastProgress, now) > TimeSpan.FromSeconds(18))
-            Fail(attempt, attempt.Input?.Completion.Exception?.GetBaseException().Message ?? "连接超时，未收到可播放的数据。");
+            Fail(attempt, attempt.InputError?.Message ?? "连接超时，未收到可播放的数据。");
     }
 
     private static void ApplyRate(Attempt attempt, MediaPlaybackSession session, double rate)
@@ -277,7 +284,8 @@ internal sealed class Playback
         var position = session.Position;
         var range = session.GetBufferedRanges().FirstOrDefault(range => range.Start <= position && range.End > position);
         estimated = range.End <= position;
-        return estimated ? attempt.Input?.BufferedDuration(position) : range.End - position;
+        return estimated ? attempt.SampleInput?.BufferedDuration(position) ?? attempt.Input?.BufferedDuration(position)
+            : range.End - position;
     }
 
     private static PlaybackDetails Describe(Attempt attempt, MediaPlaybackSession session, long now)
@@ -293,9 +301,8 @@ internal sealed class Playback
         var audioInfo = audio is not null ? $"{CodecName(audio.Subtype)} · {audio.ChannelCount} 声道 · {audio.SampleRate / 1000d:0.#} kHz" : unavailable;
 
         var bitrate = (double)(attempt.Adaptive?.CurrentDownloadBitrate ?? video?.Bitrate ?? 0);
-        if (attempt.Input is { } input)
+        if ((attempt.SampleInput?.Bytes ?? attempt.Input?.Bytes) is { } bytes)
         {
-            var bytes = input.Bytes;
             if (attempt.LastReport != 0)
                 bitrate = (bytes - attempt.ReportBytes) * 8d / Stopwatch.GetElapsedTime(attempt.LastReport, now).TotalSeconds;
             attempt.ReportBytes = bytes;
@@ -316,7 +323,7 @@ internal sealed class Playback
         var retry = !attempt.Retry && !attempt.Finite && Scheme(attempt.Tune.Channel.Address) != "file";
         Clear();
         if (retry)
-            Start(attempt.Tune, retry: true);
+            Start(attempt.Tune, retry: true, preferSamples: false);
         else
             publish(new PlaybackUpdate(attempt.Tune, attempt.Transport, message, CanRetry: true));
     }
@@ -341,6 +348,8 @@ internal sealed class Playback
         attempt.HttpClient?.Dispose();
         if (attempt.Input is not null)
             closingInput = attempt.Input.CloseAsync();
+        if (attempt.SampleInput is not null)
+            closingInput = attempt.SampleInput.CloseAsync();
         attempt.Cancellation.Dispose();
     }
 
@@ -382,6 +391,8 @@ internal sealed class Playback
         public readonly bool Fast = fast;
         public readonly CancellationTokenSource Cancellation = new();
         public LiveInput? Input;
+        public LiveSampleInput? SampleInput;
+        public Exception? InputError => (SampleInput?.Completion.Exception ?? Input?.Completion.Exception)?.GetBaseException();
         public WinHttpClient? HttpClient;
         public AdaptiveMediaSource? Adaptive;
         public MediaSource? Source;

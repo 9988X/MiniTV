@@ -18,10 +18,10 @@ public class TransportStreamTests
         var transport = new TransportStream();
         using var output = new MemoryStream();
 
-        await transport.WriteAsync(output, input.AsMemory(0, 203), default);
-        await transport.WriteAsync(output, input.AsMemory(203, 167), default);
-        await transport.WriteAsync(output, input.AsMemory(370), default);
-        await transport.FlushAsync(output, default);
+        await transport.WriteAsync(output.WriteAsync, input.AsMemory(0, 203), default);
+        await transport.WriteAsync(output.WriteAsync, input.AsMemory(203, 167), default);
+        await transport.WriteAsync(output.WriteAsync, input.AsMemory(370), default);
+        await transport.FlushAsync(output.WriteAsync, default);
 
         byte[] expected = [.. pat, .. pmt, .. video, .. nextVideo];
         Assert.Equal(expected, output.ToArray());
@@ -33,16 +33,16 @@ public class TransportStreamTests
         var transport = new TransportStream();
         using var output = new MemoryStream();
         byte[] input = [.. Pat(), .. Pmt(), .. Pcr(0x202, 10_000), .. Pcr(0x201, (1L << 33) - 45_000)];
-        await transport.WriteAsync(output, input, default);
-        await transport.WriteAsync(output, Pcr(0x202, 12_000), default);
+        await transport.WriteAsync(output.WriteAsync, input, default);
+        await transport.WriteAsync(output.WriteAsync, Pcr(0x202, 12_000), default);
         var wrap = Pcr(0x201, 90_000);
-        await transport.WriteAsync(output, wrap.AsMemory(0, 7), default);
-        await transport.WriteAsync(output, wrap.AsMemory(7), default);
+        await transport.WriteAsync(output.WriteAsync, wrap.AsMemory(0, 7), default);
+        await transport.WriteAsync(output.WriteAsync, wrap.AsMemory(7), default);
 
         Assert.Equal(TimeSpan.FromSeconds(1), transport.BufferedDuration(TimeSpan.FromMilliseconds(500)));
         Assert.Equal(TimeSpan.Zero, transport.BufferedDuration(TimeSpan.FromSeconds(2)));
 
-        await transport.WriteAsync(output, Pcr(0x201, 99_000, discontinuity: true), default);
+        await transport.WriteAsync(output.WriteAsync, Pcr(0x201, 99_000, discontinuity: true), default);
         Assert.Null(transport.BufferedDuration(TimeSpan.Zero));
     }
 
@@ -52,8 +52,8 @@ public class TransportStreamTests
         var transport = new TransportStream();
         using var output = new MemoryStream();
         byte[] data = [.. Packet(0x201, [1, 2, 3]), .. Packet(0x201, [4, 5, 6], counter: 1), 0x47, 0x42];
-        await transport.WriteAsync(output, data, default);
-        await transport.FlushAsync(output, default);
+        await transport.WriteAsync(output.WriteAsync, data, default);
+        await transport.FlushAsync(output.WriteAsync, default);
         Assert.Equal(data, output.ToArray());
         Assert.Null(transport.BufferedDuration(TimeSpan.Zero));
     }

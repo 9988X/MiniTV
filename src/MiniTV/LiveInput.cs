@@ -64,12 +64,13 @@ internal sealed class LiveInput
             if (requestLine[0] == "HEAD")
                 continue;
 
+            WritePacket write = stream.WriteAsync;
             await pump(async (data, cancellation) =>
             {
-                await transport.WriteAsync(stream, data, cancellation);
+                await transport.WriteAsync(write, data, cancellation);
                 Interlocked.Add(ref bytes, data.Length);
             }, token);
-            await transport.FlushAsync(stream, token);
+            await transport.FlushAsync(write, token);
             return;
         }
     }

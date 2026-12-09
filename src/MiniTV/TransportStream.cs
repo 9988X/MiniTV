@@ -5,7 +5,7 @@ namespace MiniTV;
 
 internal sealed class TransportStream
 {
-    private const int PacketSize = 188;
+    internal const int PacketSize = 188;
     private const int StartupBytes = 4 * 1024 * 1024;
     private static readonly TimeSpan StartupWait = TimeSpan.FromMilliseconds(500);
     private const long PcrWrap = 1L << 33;
@@ -24,13 +24,15 @@ internal sealed class TransportStream
     private long lastClock;
     private long clockSpan = -1;
 
+    internal byte[]? ProgramMap { get; private set; }
+
     internal TimeSpan? BufferedDuration(TimeSpan position)
     {
         var clocks = Interlocked.Read(ref clockSpan);
         return clocks > 0 ? TimeSpan.FromSeconds(Math.Max(0, clocks / (double)PcrHz - position.TotalSeconds)) : null;
     }
 
-    internal async ValueTask WriteAsync(Stream stream, ReadOnlyMemory<byte> data, CancellationToken token)
+    internal async ValueTask WriteAsync(LiveInput.WritePacket write, ReadOnlyMemory<byte> data, CancellationToken token)
     {
         if (startup is { } pending)
         {
@@ -42,18 +44,18 @@ internal sealed class TransportStream
                 pending.Length < StartupBytes && Stopwatch.GetElapsedTime(firstDataAt) < StartupWait)
                 return;
 
-            await FlushAsync(stream, token).ConfigureAwait(false);
+            await FlushAsync(write, token).ConfigureAwait(false);
             data = data[take..];
         }
 
         if (!data.IsEmpty)
         {
-            await stream.WriteAsync(data, token).ConfigureAwait(false);
+            await write(data, token).ConfigureAwait(false);
             ObserveClocks(data.Span);
         }
     }
 
-    internal async Task FlushAsync(Stream stream, CancellationToken token)
+    internal async Task FlushAsync(LiveInput.WritePacket write, CancellationToken token)
     {
         if (startup is not { } pending)
             return;
@@ -68,7 +70,7 @@ internal sealed class TransportStream
                 MovePacket(data.Span, patOffset, 0);
                 MovePacket(data.Span, pmtOffset < patOffset ? pmtOffset + PacketSize : pmtOffset, PacketSize);
             }
-            await stream.WriteAsync(data, token).ConfigureAwait(false);
+            await write(data, token).ConfigureAwait(false);
             ObserveClocks(data.Span);
         }
     }
@@ -101,6 +103,7 @@ internal sealed class TransportStream
                 if (!pmt.IsEmpty && Number(pmt[3..]) == program && pmt[6] == 0 && pmt[7] == 0)
                 {
                     pmtOffset = offset;
+                    ProgramMap = pmt.ToArray();
                     var pcrPid = Number(pmt[8..]) & 0x1fff;
                     clockPid = pcrPid == 0x1fff ? -1 : pcrPid;
                 }
@@ -229,5 +232,5 @@ internal sealed class TransportStream
     }
 
     private static int Number(ReadOnlySpan<byte> data) => data[0] << 8 | data[1];
-    private static int Pid(ReadOnlySpan<byte> packet) => Number(packet[1..]) & 0x1fff;
+    internal static int Pid(ReadOnlySpan<byte> packet) => Number(packet[1..]) & 0x1fff;
 }

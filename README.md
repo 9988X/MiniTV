@@ -2,6 +2,8 @@
 
 MiniTV 是面向 Windows 10 22H2 和 Windows 11 x64 的 IPTV 桌面播放器。界面沿用 Android 横屏版的左侧频道抽屉、底部播放控制和右侧播放信息。界面使用 WPF，解封装和解码使用 Windows Media Foundation，画面由 Windows Composition 合成。
 
+在 GitHub Releases 下载对应版本的 `MiniTV-<版本>-win-x64.exe` 后即可运行，包内已包含 .NET 运行时。[GitHub Releases](https://github.com/9988X/MiniTV/releases)
+
 ## 使用
 
 1. 点击「导入直播源」，输入 HTTP(S) 列表地址，或选择本机的 M3U、M3U8 或分组 TXT 文件。也可以把列表文件拖到播放器。已导入的直播源可在设置中切换、刷新、移除。
@@ -39,3 +41,12 @@ dotnet publish src/MiniTV -c Release -r win-x64 --self-contained -o artifacts/Mi
 ```
 
 自包含发布目录带有 .NET 运行时。完整解压后打开 `MiniTV.exe`，播放使用 Windows 自带的媒体组件。
+
+## 发布
+
+在 `windows` 分支为要发布的提交打上 `windows-v<主版本>.<次版本>.<补丁版本>` 标签并推送。GitHub Actions 会运行测试、生成自包含的单文件 EXE，并将它上传到对应的 GitHub Release。
+
+```powershell
+git tag windows-v1.0.1
+git push origin windows-v1.0.1
+```

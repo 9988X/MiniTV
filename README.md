@@ -12,6 +12,8 @@ MiniTV 是适配 Android TV、手机和平板的 IPTV 客户端，支持 Android
 
 节目单支持 XMLTV（`.xml` / `.xml.gz`）。可在「设置 → 节目」指定地址，留空时使用列表头的 `x-tvg-url` 或 `url-tvg`。开启「优先按频道名称匹配」后，应用会在名称匹配未命中时再按节目单频道 ID 匹配。
 
+在「设置 → 关于 → 版本更新」可以检查 GitHub Releases 中的 Android 正式版。发现新版本后，选择「下载并安装」，按系统提示完成覆盖升级。
+
 ## 播放
 
 - 在「设置 → 播放 → 主题色」选择默认、海洋蓝、翡翠绿、薰衣草紫或珊瑚橙。选中后立即生效并自动保存，也可通过扫码配置页修改。
@@ -39,6 +41,8 @@ gh workflow run build-apk.yml --ref android
 每次新运行将 `versionName` 和 `versionCode` 各加 1。首次为 `1.4.1`（`versionCode` 28），版本号按十进制进位，例如 `1.4.9` → `1.5.0`、`1.9.9` → `2.0.0`。重新运行同一条记录沿用该次版本号。
 
 GitHub 打包要求在仓库 Actions secrets 中配置 `MINITV_KEYSTORE_BASE64`（密钥文件的 Base64 内容）、`MINITV_STORE_PASS` 和 `MINITV_KEY_PASS`。签名别名默认为 `minitv`，可通过 Actions 变量 `MINITV_KEY_ALIAS` 设置。后续发版请沿用同一把签名密钥，确保用户可以保留应用数据覆盖安装。
+
+发布更新时，创建公开的 `android-v<版本号>` Release 并上传 `MiniTV-<版本号>.apk`，例如 `android-v1.4.6` 和 `MiniTV-1.4.6.apk`。
 
 已安装旧的调试签名包时，切换到正式签名需要先卸载旧版再安装。卸载前请保存直播源等设置。
 

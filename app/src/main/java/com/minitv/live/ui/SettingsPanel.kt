@@ -62,6 +62,7 @@ class SettingsPanel(
     private val navViews = ArrayList<TextView>()
 
     private var selected = 0
+    private val updateDialog = UpdateDialog(activity)
     private var doctorTask: SourceDoctor.Inspection? = null
     private var doctorDialog: AlertDialog? = null
     private var doctorGeneration = 0
@@ -158,12 +159,14 @@ class SettingsPanel(
 
     fun close() {
         layer.visibility = View.GONE
+        updateDialog.close()
         cancelDoctor()
         stopWeb()
     }
 
-    /** 设置页开着但应用退到后台时停掉网页服务与源诊断，回来再开。 */
+    /** 应用退到后台时关闭设置页发起的弹窗并暂停网页配置。 */
     fun pause() {
+        updateDialog.close()
         cancelDoctor()
         stopWeb()
     }
@@ -586,6 +589,7 @@ class SettingsPanel(
         title("关于")
         card {
             row("版本", null, BuildConfig.VERSION_NAME)
+            row("版本更新", null, "检查更新") { updateDialog.show() }
             row("机型", null, deviceLabel())
             row("播放内核", "media3 1.4.1 · 只使用硬件解码", "硬解")
             row("源数量", null, "${repo.sources.size} 个列表 / ${repo.channels.size} 个频道")

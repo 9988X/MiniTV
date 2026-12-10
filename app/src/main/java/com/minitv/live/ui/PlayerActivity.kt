@@ -38,6 +38,7 @@ import com.minitv.live.R
 import com.minitv.live.data.Channel
 import com.minitv.live.data.Repo
 import com.minitv.live.player.PlayerEngine
+import com.minitv.live.util.ProblemFeedback
 import com.minitv.live.util.UiForm
 import com.minitv.live.util.Sniffer
 import com.minitv.live.util.StreamKind
@@ -60,11 +61,13 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
 
     private lateinit var repo: Repo
     private lateinit var engine: PlayerEngine
+    private lateinit var feedback: ProblemFeedback
 
     private lateinit var root: View
     private lateinit var surface: AspectSurfaceView
     private lateinit var zapFrame: ImageView
     private lateinit var videoLoading: ProgressBar
+    private lateinit var feedbackTip: TextView
     private lateinit var osdPanel: View
     private var tvLogo: TextView? = null
     private var ivLogo: ImageView? = null
@@ -118,6 +121,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     private var osdVisible = false
     private var started = false
     private var foreground = false
+    private var reviewingInterruptedFeedback = false
     private var firstFrame = false
     private var currentKind: StreamKind = StreamKind.UNKNOWN
 
@@ -147,6 +151,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     private val hideDigits = Runnable { digitHud.visibility = View.GONE }
     private val hideToast = Runnable { tvToast.visibility = View.GONE }
     private val firstFrameTimeout = Runnable {
+        feedback.record { "首帧超时 频道=${currentChannel()?.num} 协议=$currentKind" }
         engine.stop()
         onError("等待首帧超时，频道可能暂时无信号。")
     }
@@ -165,6 +170,8 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
 
     private val sampleTick = object : Runnable {
         override fun run() {
+            feedback.mainPulse()
+            updateFeedbackTip()
             sample()
             main.postDelayed(this, 1000)
         }
@@ -237,12 +244,15 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         surface = findViewById(R.id.surfaceView)
         zapFrame = findViewById(R.id.zapFrame)
         videoLoading = findViewById(R.id.videoLoading)
+        feedbackTip = findViewById(R.id.feedbackTip)
         root.isFocusable = true
         root.isFocusableInTouchMode = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) root.defaultFocusHighlightEnabled = false
 
-        repo = (application as App).repo
-        engine = PlayerEngine(this, repo)
+        val app = application as App
+        repo = app.repo
+        feedback = app.feedback
+        engine = PlayerEngine(this, repo, feedback)
         engine.callback = this
         engine.attachSurface(surface)
 
@@ -413,7 +423,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         info = PlayInfoPanel(layer)
 
         settings = SettingsPanel(
-            this, repo, settingsLayer,
+            this, repo, settingsLayer, feedback, ::startFeedback,
             onChanged = {
                 // 网页配置可能在子线程改设置，重建播放器一律挪回主线程
                 main.post {
@@ -520,11 +530,13 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
 
     private fun loadData(first: Boolean) {
         Thread {
+            val interrupted = first && feedback.recoverInterrupted()
             val has = repo.loadFromDisk()
             // 节目单和频道一起就位：首帧出来时 OSD 上的「正在播」就有内容
             repo.loadEpgFromDisk()
             main.post {
                 if (isDestroyed || isFinishing) return@post
+                if (interrupted) reviewingInterruptedFeedback = true
                 clearTuneIntent()
                 channels = if (has) repo.channels else emptyList()
                 if (channels.isEmpty()) {
@@ -544,12 +556,13 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
                     setStatus(null)
                     if (drawer.isOpen()) closeDrawer(animate = false)
                     // 刚在设置里导完源：自动收起，让用户直接看到画面
-                    if (autoSettings) closeSettings(animate = false)
+                    if (autoSettings && !reviewingInterruptedFeedback) closeSettings(animate = false)
                     if (foreground) {
                         freezeCurrentFrame()
                         playCurrent()
                     }
                 }
+                if (interrupted) showInterruptedFeedback()
                 if (!first) drawer.refresh()
                 // 缓存过期（或今天已经播完）才真的联网；没过期这里一次请求都不发
                 repo.ensureEpg { ok, msg -> if (!ok) Log.i("MinitvEpg", msg) }
@@ -618,7 +631,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     }
 
     private fun playCurrent(requestedAt: Long = SystemClock.elapsedRealtime()) {
-        if (!foreground) return
+        if (!foreground || reviewingInterruptedFeedback) return
         val ch = currentChannel() ?: run {
             showEmptyState()
             return
@@ -631,6 +644,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         val kind = Sniffer.guessFromUrl(ch.url)
         currentKind = kind
         armFirstFrameTimeout()
+        feedback.record { "开始播放 频道=${ch.num} 协议=$kind 距操作=${SystemClock.elapsedRealtime() - requestedAt}ms" }
         Log.i("MinitvZap", "tune channel=${ch.num} intent=${SystemClock.elapsedRealtime() - requestedAt}ms")
         engine.start(ch.url, kind)
         repo.pushHistory(ch.id)
@@ -665,6 +679,8 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         updateMeta()
         // 新画面上屏了，把盖在上面的定格帧收掉
         releaseFrozenSoon()
+        feedback.record { "播出首帧 频道=${currentChannel()?.num} 解码器=${engine.decoderName} " +
+            "起播=${elapsedMs}ms 距操作=${SystemClock.elapsedRealtime() - tuneRequestedAt}ms" }
         Log.i("MinitvZap", "first frame ${elapsedMs}ms channel=${currentChannel()?.num} " +
             "fromIntent=${SystemClock.elapsedRealtime() - tuneRequestedAt}ms")
     }
@@ -683,6 +699,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     }
 
     override fun onError(message: String) {
+        feedback.record { "显示播放错误 频道=${currentChannel()?.num} 协议=$currentKind" }
         firstFrame = false
         stopWaitingForFirstFrame()
         clearFrozen()
@@ -749,16 +766,19 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         }
         zapPending = true
         val generation = ++freezeGeneration
+        feedback.record { "请求定格帧 ${w}x$h" }
         Log.i("MinitvZap", "freeze request ${w}x$h")
         try {
             PixelCopy.request(surface, bmp, { result ->
                 if (result == PixelCopy.SUCCESS && generation == freezeGeneration) showFrozen(bmp)
                 else {
+                    feedback.record { "定格帧未使用 结果=$result 已失效=${generation != freezeGeneration}" }
                     Log.i("MinitvZap", "freeze failed: $result")
                     bmp.recycle()
                 }
             }, main)
         } catch (e: Throwable) {
+            feedback.record { "抓取定格帧失败 ${e.javaClass.simpleName}" }
             bmp.recycle()
         }
     }
@@ -774,6 +794,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         frozen = bmp
         zapFrame.setImageBitmap(bmp)
         zapFrame.visibility = View.VISIBLE
+        feedback.record { "显示定格帧" }
         Log.i("MinitvZap", "freeze shown")
     }
 
@@ -804,6 +825,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         zapFrame.visibility = View.GONE
         frozen?.recycle()
         frozen = null
+        feedback.record { "撤下定格帧" }
         Log.i("MinitvZap", "freeze hidden")
     }
 
@@ -934,14 +956,14 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         tvNow.visibility = View.VISIBLE
     }
 
-    private fun openSettings(scrollY: Int = 0) {
+    private fun openSettings(scrollY: Int = 0, device: Boolean = false) {
         clearTuneIntent()
         setOsd(false, animate = false)
         if (drawer.isOpen()) closeDrawer(animate = false)
         if (info.visible) hideInfo(animate = false)
         portraitLayout?.showSettings()
         landscapeLayout?.showSettings()
-        settings.open(scrollY)
+        settings.open(scrollY, device)
         if (!isPortrait) renderStatus()
         updateSystemBars()
     }
@@ -971,6 +993,40 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         root.requestFocus()
         if (!isPortrait) renderStatus()
         updateSystemBars()
+        if (reviewingInterruptedFeedback) {
+            reviewingInterruptedFeedback = false
+            playCurrent()
+        }
+    }
+
+    private fun showInterruptedFeedback() {
+        if (!foreground) return
+        openSettings(device = true)
+        settings.showFeedback(interrupted = true)
+    }
+
+    private fun startFeedback() {
+        if (feedback.recording) {
+            closeSettings(animate = false)
+            return
+        }
+        val video = engine.player?.videoFormat
+        val snapshot = "当前频道 ${currentChannel()?.num ?: "—"} · $currentKind\n" +
+            "视频 ${video?.sampleMimeType ?: "—"} ${video?.width ?: 0}x${video?.height ?: 0}\n" +
+            "当前解码器 ${engine.decoderName.ifEmpty { "—" }}\n" +
+            "去隔行 ${repo.deinterlace} · 帧率匹配 ${repo.preferFrameRateMatch}"
+        feedback.start(snapshot) { started ->
+            if (isFinishing || isDestroyed) return@start
+            if (started) {
+                updateFeedbackTip()
+                closeSettings(animate = false)
+            } else showToast("无法开启问题记录")
+        }
+    }
+
+    private fun updateFeedbackTip() {
+        val visibility = if (feedback.recording) View.VISIBLE else View.GONE
+        if (feedbackTip.visibility != visibility) feedbackTip.visibility = visibility
     }
 
     private fun showInfo(animate: Boolean = true) {
@@ -1030,6 +1086,8 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         // 「节目本身就是静止画面」和「解码器还在出帧、只是没上屏」
         if (currentChannel() != null && ++logTick >= 5) {
             logTick = 0
+            feedback.record { "播放采样 频道=${currentChannel()?.num} 首帧=$firstFrame " +
+                "渲染帧率=${engine.measuredFps} 码率=${engine.measuredBitrateBps} 定格层=${frozen != null}" }
             Log.i(
                 "MinitvFps",
                 "rendered=%.1f stream=%.1f profile=%d ilace=%b audio=0x%02X/%d first=%b".format(
@@ -1164,12 +1222,15 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) {
             return super.dispatchKeyEvent(event)
         }
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (down) onBackPressed()
+            return true
+        }
 
         // 关键约束：DOWN 被放行给子视图的键，UP 也必须放行，
         // 否则控件只收到按下收不到抬起，onClick 永远不会触发（频道列表选台就栽在这）。
         if (settings.visible) {
             when (code) {
-                KeyEvent.KEYCODE_BACK -> { if (down) closeSettings(); return true }
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (isTv) { if (down) settings.focusSelectedNav(); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (isTv) { if (down) settings.focusFirstSetting(); return true }
             }
@@ -1179,7 +1240,6 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         // 播放信息：只有返回能收起它；上下换台时面板不关，数字直接换成新台的
         if (info.visible) {
             when (code) {
-                KeyEvent.KEYCODE_BACK -> { if (down) hideInfo(); return true }
                 KeyEvent.KEYCODE_DPAD_UP -> { if (down) zap(-1); return true }
                 KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) zap(1); return true }
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> if (isTv) {
@@ -1194,7 +1254,6 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         // 频道抽屉：上下在列表里走，OK 交给行自己处理（DOWN+UP 都放行）
         if (drawer.isOpen()) {
             when (code) {
-                KeyEvent.KEYCODE_BACK -> { if (down) closeDrawer(animate = !isTv); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> if (isTv) { if (down) drawer.focusList(); return true }
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (isTv) { if (down) drawer.focusRail(); return true }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> if (isTv && down) {
@@ -1208,7 +1267,6 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         // OSD：左 / 右选按钮，OK 执行；上下照样能换台
         if (osdVisible) {
             when (code) {
-                KeyEvent.KEYCODE_BACK -> { if (down) setOsd(false); return true }
                 KeyEvent.KEYCODE_DPAD_LEFT -> { if (down && isTv) moveAct(-1); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down && isTv) moveAct(1); return true }
                 KeyEvent.KEYCODE_DPAD_UP -> { if (down) zap(-1); return true }
@@ -1254,18 +1312,28 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
             KeyEvent.KEYCODE_SETTINGS,
             KeyEvent.KEYCODE_INFO,
             KeyEvent.KEYCODE_SPACE -> { showOsd(); true }
-            KeyEvent.KEYCODE_BACK -> {
+            else -> digitOf(code)?.let { onDigit(it); true }
+                ?: super.dispatchKeyEvent(event)
+        }
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        when {
+            settings.visible -> closeSettings()
+            info.visible -> hideInfo()
+            drawer.isOpen() -> closeDrawer(animate = !isTv)
+            osdVisible -> setOsd(false)
+            else -> {
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastBackAt <= EXIT_DOUBLE_MS) {
+                if (lastBackAt > 0 && now - lastBackAt <= EXIT_DOUBLE_MS) {
+                    feedback.record { "用户确认退出应用" }
                     finish()
                 } else {
                     lastBackAt = now
                     showToast("再按一次返回键退出播放")
                 }
-                true
             }
-            else -> digitOf(code)?.let { onDigit(it); true }
-                ?: super.dispatchKeyEvent(event)
         }
     }
 
@@ -1349,6 +1417,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         if (osdVisible) setOsd(false)
         if (i !in channels.indices) return
         if (i == index && !retryCurrent && engine.isTuned) return
+        feedback.record { "执行换台 当前=${currentChannel()?.num} 目标=${channels[i].num}" }
         freezeCurrentFrame()
         index = i
         playCurrent(requestedAt = requestedAt)
@@ -1380,6 +1449,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         }
         zapKeyAt = SystemClock.elapsedRealtime()
         val target = ((zapCandidate ?: index) + delta + channels.size) % channels.size
+        feedback.record { "${if (delta > 0) "下" else "上"}换台请求 目标=${channels[target].num}" }
         clearTuneIntent()
         zapCandidate = target
         if (osdVisible) setOsd(false)
@@ -1391,10 +1461,14 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     override fun onStart() {
         super.onStart()
         foreground = true
+        feedback.mainPulse()
+        updateFeedbackTip()
+        feedback.record { "进入播放前台" }
         main.post(sampleTick)
         if (started) {
             // 直播没有「暂停」语义，回来直接重新拉流到最新位置
-            if (channels.isNotEmpty()) playCurrent()
+            if (reviewingInterruptedFeedback && !settings.visible) showInterruptedFeedback()
+            else if (channels.isNotEmpty()) playCurrent()
             else if (!isPortrait && autoSettings && !settings.visible) openSettingsForNoSource()
             settings.resumeWeb()
         }
@@ -1413,6 +1487,8 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     override fun onStop() {
         super.onStop()
         foreground = false
+        if (!isFinishing) feedback.background()
+        feedback.record { "离开播放前台" }
         clearTuneIntent()
         firstFrame = false
         stopWaitingForFirstFrame()
@@ -1437,5 +1513,9 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         // 回调里抓着 Activity，不置空会让旧实例被 Repo 一直引用
         repo.onEpgChanged = null
         super.onDestroy()
+        if (isFinishing) {
+            feedback.background()
+            feedback.finish()
+        }
     }
 }

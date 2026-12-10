@@ -32,6 +32,7 @@ import com.minitv.live.data.Repo
 import com.minitv.live.data.Source
 import com.minitv.live.data.ThemeColor
 import com.minitv.live.util.DeviceCaps
+import com.minitv.live.util.ProblemFeedback
 import com.minitv.live.util.SourceDoctor
 import com.minitv.live.web.ConfigServer
 
@@ -42,6 +43,8 @@ class SettingsPanel(
     private val activity: Activity,
     private val repo: Repo,
     private val layer: View,
+    private val feedback: ProblemFeedback,
+    private val onStartFeedback: () -> Unit,
     private val onChanged: () -> Unit,
     private val onThemeColorChanged: () -> Unit,
     private val onAddSource: () -> Unit,
@@ -138,6 +141,7 @@ class SettingsPanel(
      * 手机扫码 → 浏览器里管理播放源 / 查频道 / 改设置。
      */
     private val web = ConfigServer(activity, repo,
+        feedback = feedback,
         onSourcesChanged = { onSourcesChanged() },
         onSettingsChanged = { playbackChanged ->
             if (playbackChanged) onChanged()
@@ -149,9 +153,9 @@ class SettingsPanel(
     val visible: Boolean get() = layer.visibility == View.VISIBLE
     val scrollY: Int get() = scroll.scrollY
 
-    fun open(scrollY: Int = 0) {
+    fun open(scrollY: Int = 0, device: Boolean = false) {
         layer.visibility = View.VISIBLE
-        buildPane(selected, keepScroll = false)
+        if (device && selected != 4) setActive(4) else buildPane(selected, keepScroll = false)
         if (portrait && scrollY != 0) scroll.doOnNextLayout { scroll.scrollTo(0, scrollY) }
         if (isTv) focusSelectedNav()
         startWeb()
@@ -582,6 +586,7 @@ class SettingsPanel(
         card {
             row("运行设备自检", "4K 解码 / 输出分辨率 / 内存 / 网络", "运行") { runSelfCheck() }
             row("诊断当前源", "服务器连通性 / 鉴权占位符 / 协议", "检查") { runDoctor() }
+            row("问题反馈", "开启记录后手动复现问题", if (feedback.recording) "记录中" else "打开") { showFeedback() }
         }
     }
 
@@ -651,7 +656,8 @@ class SettingsPanel(
             key.contains("节目单") || key.contains("EPG") -> R.drawable.ic_s_list
             key.contains("播放源") || key.contains("直播源") -> R.drawable.ic_s_list
             key.contains("User-Agent") || key.contains("Referer") || key.contains("网络") -> R.drawable.ic_s_wifi
-            key.contains("自检") || key.contains("诊断") || key.contains("设备") || key.contains("机型") -> R.drawable.ic_s_phone
+            key.contains("自检") || key.contains("诊断") || key.contains("设备") || key.contains("机型") ||
+                key == "问题反馈" -> R.drawable.ic_s_phone
             key.contains("帧率") || key.contains("隔行") -> R.drawable.ic_s_tune
             key.contains("版本") || key.contains("内核") || key.contains("源数量") || key.contains("关于") -> R.drawable.ic_s_info
             else -> R.drawable.ic_s_settings
@@ -875,6 +881,36 @@ class SettingsPanel(
             .setMessage(text)
             .setPositiveButton("知道了", null)
             .showSettingsDialog(activity)
+    }
+
+    fun showFeedback(interrupted: Boolean = false) {
+        val instructions = when {
+            interrupted -> "上次记录已中断。可以先查看报告，关闭设置后继续播放。"
+            feedback.recording -> "正在记录。复现后连按两次返回键退出应用，结束记录。"
+            else -> "开启后回到播放画面，请按平时的方式复现问题。复现后连按两次返回键退出应用。"
+        }
+        val builder = activity.settingsDialog().setTitle("问题反馈")
+            .setMessage("$instructions\n\n报告保存在本机。重新打开设置后，可扫码进入网页配置，在「设备 → 问题反馈」下载最近报告。")
+        if (interrupted) {
+            builder.setPositiveButton("知道了", null)
+        } else {
+            builder.setPositiveButton(if (feedback.recording) "返回播放" else "开启记录") { _, _ -> onStartFeedback() }
+                .setNegativeButton("取消", null)
+        }
+        if (feedback.hasReport) builder.setNeutralButton("查看报告") { _, _ -> showFeedbackReport() }
+        builder.showSettingsDialog(activity)
+    }
+
+    private fun showFeedbackReport() {
+        feedback.readReport { report ->
+            if (!visible || activity.isFinishing || activity.isDestroyed) return@readReport
+            val recent = report?.trimEnd()?.lines()?.takeLast(16)?.joinToString("\n")
+            activity.settingsDialog()
+                .setTitle("最近的问题反馈")
+                .setMessage(recent ?: "无法读取最近报告。")
+                .setPositiveButton("知道了", null)
+                .showSettingsDialog(activity)
+        }
     }
 
     private fun runDoctor() {

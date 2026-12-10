@@ -40,9 +40,10 @@ p{margin:0}.sub{margin:4px 0 20px}
 .tabs{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-bottom:16px}
 @media(max-width:540px){.tabs{grid-template-columns:repeat(4,minmax(0,1fr))}}
 button,input,select{font:inherit;color:inherit}
-button{min-height:42px;padding:8px 12px;background:#1e2329;border:1px solid var(--line);border-radius:9px;cursor:pointer}
+button,.download{min-height:42px;padding:8px 12px;background:#1e2329;border:1px solid var(--line);border-radius:9px;cursor:pointer}
+.download{display:inline-flex;align-items:center;color:inherit;text-decoration:none;white-space:nowrap}
 button:disabled{opacity:.55;cursor:default}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible,.download:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tabs button{padding-inline:4px;color:var(--dim)}
 .tabs [aria-current="page"],.primary{background:var(--accent);border-color:transparent;color:#111820;font-weight:650}
 .danger{color:#ff9da6}
@@ -140,6 +141,9 @@ background:#eef1f5;color:#111820;padding:10px 14px;border-radius:10px;pointer-ev
   <div class="card"><div class="actions"><button type="button" id="selfCheck">运行设备自检</button>
     <button type="button" id="diagnose">诊断当前源</button></div></div>
   <div class="card" id="report" hidden><h2 id="reportTitle"></h2><pre id="reportText" aria-live="polite"></pre></div>
+  <div class="card"><div class="row"><div class="grow"><h2>问题反馈</h2>
+    <p class="meta">在设备的「设置 → 设备 → 问题反馈」开启记录。</p></div>
+    <a class="download" id="downloadFeedback" href="/api/feedback?k=__KEY__" download hidden>下载最近报告</a></div></div>
 </section>
 <section id="about" aria-label="关于" hidden>
   <dl class="card detail">
@@ -264,6 +268,7 @@ async function loadStatus() {
   id("caps").textContent = device.caps;
   id("counts").textContent = state.sources.length + " 个列表 / " + state.channels.count + " 个频道";
   id("diagnose").disabled = !state.channels.count;
+  id("downloadFeedback").hidden = !state.hasFeedbackReport;
   renderSources();
   renderEpg();
   renderSettings();

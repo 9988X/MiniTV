@@ -6,4 +6,5 @@
     <string name="cancel">取消</string>
     <string name="delete">删除</string>
     <string name="qr_code">网页配置二维码</string>
+    <string name="feedback_recording_tip">问题记录中 · 连按两次返回键退出并保存</string>
 </resources>

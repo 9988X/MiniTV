@@ -13,6 +13,7 @@ import com.minitv.live.data.Repo
 import com.minitv.live.data.ThemeColor
 import com.minitv.live.ui.LogoLoader
 import com.minitv.live.util.DeviceCaps
+import com.minitv.live.util.ProblemFeedback
 import com.minitv.live.util.SelfCheck
 import com.minitv.live.util.SourceDoctor
 import com.minitv.live.web.ConfigPage.DENIED_PAGE
@@ -56,6 +57,7 @@ import java.util.concurrent.TimeUnit
 class ConfigServer(
     private val context: Context,
     private val repo: Repo,
+    private val feedback: ProblemFeedback,
     private val onSourcesChanged: () -> Unit,
     private val onSettingsChanged: (playbackChanged: Boolean) -> Unit,
     private val onLogoCacheCleared: () -> Unit
@@ -207,7 +209,7 @@ class ConfigServer(
 
     // ---------------------------------------------------------------- HTTP
 
-    private class Res(val status: Int, val type: String, val body: ByteArray) {
+    private class Res(val status: Int, val type: String, val body: ByteArray, val filename: String? = null) {
         companion object {
             fun json(status: Int, o: JSONObject) =
                 Res(status, "application/json; charset=utf-8", o.toString().toByteArray(Charsets.UTF_8))
@@ -293,9 +295,11 @@ class ConfigServer(
     }
 
     private fun writeResponse(out: OutputStream, res: Res) {
+        val attachment = res.filename?.let { "Content-Disposition: attachment; filename=\"$it\"\r\n" }.orEmpty()
         val head = "HTTP/1.1 ${res.status} ${reason(res.status)}\r\n" +
             "Content-Type: ${res.type}\r\n" +
             "Content-Length: ${res.body.size}\r\n" +
+            attachment +
             "Cache-Control: no-store\r\n" +
             "Connection: close\r\n" +
             "X-Content-Type-Options: nosniff\r\n" +
@@ -330,6 +334,10 @@ class ConfigServer(
                 "/" -> if (method == "GET") return Res.html(PAGE.replace("__KEY__", key))
                 "/favicon.ico" -> return Res(204, "image/x-icon", ByteArray(0))
                 "/api/status" -> if (method == "GET") return Res.json(200, statusJson())
+                "/api/feedback" -> if (method == "GET") {
+                    val report = feedback.readReport() ?: return Res.json(404, err("暂无反馈报告"))
+                    return Res(200, "text/plain; charset=utf-8", report.toByteArray(), "MiniTV-feedback.txt")
+                }
                 "/api/channels" -> if (method == "GET") return Res.json(200, channelsJson(p))
                 "/api/source" -> if (method == "POST") {
                     val (o, s) = sourceAction(JSONObject(String(body, Charsets.UTF_8)))
@@ -417,6 +425,7 @@ class ConfigServer(
                 put("caps", DeviceCaps.get().summary())
             })
             put("logoCache", JSONObject().put("count", cache.count).put("bytes", cache.bytes))
+            put("hasFeedbackReport", feedback.hasReport)
             put("epg", epgJson())
             put("sources", arr)
             put("channels", JSONObject().apply {

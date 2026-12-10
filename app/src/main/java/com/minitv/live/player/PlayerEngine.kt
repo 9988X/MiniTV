@@ -1,6 +1,7 @@
 package com.minitv.live.player
 
 import android.content.Context
+import android.media.MediaCodec
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -35,10 +36,11 @@ import androidx.media3.exoplayer.upstream.DefaultAllocator
 import com.minitv.live.data.Repo
 import com.minitv.live.player.rtsp.RtspException
 import com.minitv.live.util.HevcProbe
+import com.minitv.live.util.ProblemFeedback
 import com.minitv.live.util.StreamKind
 
 @UnstableApi
-class PlayerEngine(private val context: Context, private val repo: Repo) {
+class PlayerEngine(private val context: Context, private val repo: Repo, private val feedback: ProblemFeedback) {
     interface Callback {
         fun onFirstFrame(elapsedMs: Long)
         fun onVideoSize(size: VideoSize)
@@ -252,6 +254,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
         val old = active ?: return
         if (old.restarting) return
         old.restarting = true
+        feedback.record { "重试 播放=${old.id} $reason" }
         Log.i("MinitvTune", "retry attempt=${old.id} ${reason}")
         main.post {
             if (active !== old) return@post
@@ -273,6 +276,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
         }
         val old = active
         active = next
+        feedback.record { "准备换流 播放=$id 协议=$lastKind 旧播放=${old?.id}" }
         old?.input?.cancel()
         main.removeCallbacks(liveRateTick)
         resetStats()
@@ -294,6 +298,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
                     Log.i("MinitvTune", "rtsp-ts connected attempt=$id ms=${SystemClock.elapsedRealtime() - next.startedAt}")
                 }
             }
+            feedback.record { "提交播放 播放=$id 复用播放器=$reuse 去隔行=$useEffect" }
             Log.i("MinitvTune", "start attempt=$id kind=$lastKind fast=${next.fast} reuse=$reuse")
             // Media3 接手解码器、AudioSink、Surface 的交接，常规换台不进 IDLE。
             if (p.playerError != null) p.stop()
@@ -305,6 +310,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
             p.playWhenReady = true
             if (next.fast) main.postDelayed(liveRateTick, 200)
         } catch (e: Exception) {
+            feedback.record { "起播失败 播放=$id ${e.javaClass.name}" }
             fail(e.message ?: "起播失败")
         }
     }
@@ -315,6 +321,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
     fun stop() {
         val old = active
         active = null
+        if (old != null) feedback.record { "停止播放 播放=${old.id}" }
         main.removeCallbacks(liveRateTick)
         old?.input?.cancel()
         player?.stop()
@@ -333,6 +340,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
 
     private fun releasePlayer() {
         player?.let { p ->
+            feedback.record { "释放播放器" }
             p.removeAnalyticsListener(analytics)
             p.release()
         }
@@ -396,6 +404,13 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
         override fun onTracksChanged(eventTime: AnalyticsListener.EventTime, tracks: Tracks) {
             if (!eventTime.isCurrent()) return
             val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+            feedback.record {
+                val formats = video.take(4).joinToString { group ->
+                    val format = group.getTrackFormat(0)
+                    "${format.sampleMimeType} ${format.width}x${format.height} 支持=${group.isSupported}"
+                }
+                "发现轨道 播放=${active?.id} 视频=${formats.ifEmpty { "无" }}"
+            }
             Log.i("MinitvTracks", "tracks attempt=${active?.id} " + tracks.groups.joinToString { g ->
                 (0 until g.length).joinToString { i ->
                     val f = g.getTrackFormat(i)
@@ -416,6 +431,15 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
         override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
             if (!eventTime.isCurrent()) return
             val attempt = active ?: return
+            feedback.record {
+                val label = when (state) {
+                    Player.STATE_BUFFERING -> "缓冲"
+                    Player.STATE_READY -> "就绪"
+                    Player.STATE_ENDED -> "结束"
+                    else -> "空闲"
+                }
+                "播放状态 播放=${attempt.id} $label"
+            }
             if (state == Player.STATE_BUFFERING && firstFrameCostMs >= 0) {
                 Log.i("MinitvTune", "buffering attempt=${attempt.id} afterFirstFrame=true")
             }
@@ -465,6 +489,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
             val attempt = active ?: return
             if (!eventTime.isCurrent(requirePeriod = true) || initializedTimestampMs < attempt.sourceSetAt) return
             decoderName = name
+            feedback.record { "初始化视频解码器 播放=${attempt.id} $name 耗时=${initializationDurationMs}ms" }
             Log.i("MinitvTracks", "video decoder: $name deinterlace=$deinterlaceActive attempt=${attempt.id}")
         }
 
@@ -474,6 +499,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
             val attempt = active ?: return
             if (!eventTime.isCurrent(requirePeriod = true) || initializedTimestampMs < attempt.sourceSetAt) return
             audioDecoderName = name
+            feedback.record { "初始化音频解码器 播放=${attempt.id} $name 耗时=${initializationDurationMs}ms" }
             Log.i("MinitvTracks", "audio decoder: $name attempt=${attempt.id}")
         }
 
@@ -484,6 +510,12 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
     }
 
     private fun handleError(error: PlaybackException) {
+        feedback.record {
+            val causes = generateSequence(error.cause) { it.cause }.take(5).toList()
+            val codecError = causes.filterIsInstance<MediaCodec.CodecException>().firstOrNull()?.diagnosticInfo
+            "播放异常 播放=${active?.id} ${error.errorCodeName} ${causes.joinToString(" ← ") { it.javaClass.name }}" +
+                (codecError?.let { " $it" } ?: "")
+        }
         val video = (error as? ExoPlaybackException)?.rendererFormat?.takeIf { MimeTypes.isVideo(it.sampleMimeType) }
         val code = error.errorCode
         val effectFailure = code == PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED ||
@@ -554,6 +586,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo) {
 
     private fun failVideo(message: String, format: Format) {
         videoFailure = message
+        feedback.record { "视频解码失败 播放=${active?.id} ${format.sampleMimeType} ${format.width}x${format.height} $message" }
         val codec = when (format.sampleMimeType) {
             MimeTypes.VIDEO_H264 -> "H.264"
             MimeTypes.VIDEO_H265 -> "HEVC"

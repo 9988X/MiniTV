@@ -4,15 +4,19 @@ import android.app.Application
 import com.minitv.live.data.Net
 import com.minitv.live.data.Repo
 import com.minitv.live.ui.LogoLoader
+import com.minitv.live.util.ProblemFeedback
 
 class App : Application() {
 
     lateinit var repo: Repo
         private set
+    lateinit var feedback: ProblemFeedback
+        private set
 
     override fun onCreate() {
         super.onCreate()
         repo = Repo(this)
+        feedback = ProblemFeedback(this)
         // 台标缓存放在 filesDir，重启后仍然命中；先建好目录再进播放页
         LogoLoader.init(this)
         // 系统网络栈的默认 UA 对很多运营商源不友好，这里一次性注入

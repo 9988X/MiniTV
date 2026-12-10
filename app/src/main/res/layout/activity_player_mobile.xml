@@ -27,5 +27,23 @@
             android:visibility="gone" />
 
         <include layout="@layout/video_loading" />
+
+        <TextView
+            android:id="@+id/feedbackTip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_margin="16dp"
+            android:accessibilityLiveRegion="polite"
+            android:background="@drawable/bg_landscape_osd"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="6dp"
+            android:text="@string/feedback_recording_tip"
+            android:textColor="@android:color/white"
+            android:textSize="14sp"
+            android:visibility="gone" />
     </FrameLayout>
 </FrameLayout>

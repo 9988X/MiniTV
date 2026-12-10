@@ -124,7 +124,7 @@ object SourceDoctor {
         val hits = LinkedHashMap<String, Int>()
         for (c in channels) {
             for ((pattern, label) in PLACEHOLDER_PATTERNS) {
-                if (pattern.containsMatchIn(c.url)) {
+                if (c.lines.any { pattern.containsMatchIn(it.url) }) {
                     hits[label] = (hits[label] ?: 0) + 1
                     break
                 }
@@ -203,12 +203,14 @@ object SourceDoctor {
         val endpoints = LinkedHashMap<String, Endpoint>()
 
         for (c in channels) {
-            val scheme = c.url.substringBefore("://", "unknown").lowercase()
-            schemeCount[scheme] = (schemeCount[scheme] ?: 0) + 1
-            val ep = endpointOf(c.url) ?: continue
-            val key = "${ep.first}:${ep.second}/${ep.third}"
-            if (!endpoints.containsKey(key) && endpoints.size < MAX_HOSTS) {
-                endpoints[key] = Endpoint(ep.first, ep.second, ep.third, c.url)
+            for (line in c.lines) {
+                val scheme = line.url.substringBefore("://", "unknown").lowercase()
+                schemeCount[scheme] = (schemeCount[scheme] ?: 0) + 1
+                val ep = endpointOf(line.url) ?: continue
+                val key = "${ep.first}:${ep.second}/${ep.third}"
+                if (!endpoints.containsKey(key) && endpoints.size < MAX_HOSTS) {
+                    endpoints[key] = Endpoint(ep.first, ep.second, ep.third, line.url)
+                }
             }
         }
 

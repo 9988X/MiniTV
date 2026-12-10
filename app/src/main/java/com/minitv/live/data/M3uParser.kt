@@ -11,18 +11,15 @@ object M3uParser {
     private const val DEFAULT_GROUP = "未分组"
 
     fun parse(text: String, startNum: Int = 1): ParseResult {
-        val out = ArrayList<Channel>(256)
+        val entries = ArrayList<ChannelEntry>(256)
+        val namedChannels = HashMap<String, ChannelEntry>()
         val groupSet = LinkedHashSet<String>()
         var tvgUrl: String? = null
 
-        var pendingName: String? = null
-        var pendingLogo: String? = null
+        var pending: ExtInf? = null
         var pendingGroup: String? = null
-        var pendingTvgId: String? = null
-        var hasPending = false
 
         var txtGroup: String? = null
-        var num = startNum
         val n = text.length
         var pos = 0
 
@@ -38,15 +35,10 @@ object M3uParser {
                 if (c0 == '#') {
                     // 注释 / 指令行
                     if (len > 8 && text.startsWith("#EXTINF:", pos)) {
-                        val r = parseExtInf(text, pos + 8, lineEnd)
-                        pendingName = r.name
-                        pendingLogo = r.logo
-                        pendingGroup = r.group
-                        pendingTvgId = r.tvgId
-                        hasPending = true
+                        pending = parseExtInf(text, pos + 8, lineEnd)
+                        pendingGroup = pending.group
                     } else if (len > 9 && text.startsWith("#EXTGRP:", pos)) {
                         pendingGroup = text.substring(pos + 8, lineEnd).trim().ifEmpty { null }
-                        hasPending = true
                     } else if (len > 7 && text.startsWith("#EXTM3U", pos)) {
                         tvgUrl = attrValue(text, pos, lineEnd, "x-tvg-url")
                             ?: attrValue(text, pos, lineEnd, "url-tvg")
@@ -71,15 +63,17 @@ object M3uParser {
                         while (urlStart < lineEnd && text[urlStart] == ' ') urlStart++
                     }
                     if (urlStart < lineEnd) {
-                        val group = (if (hasPending) pendingGroup else txtGroup) ?: txtGroup ?: DEFAULT_GROUP
-                        val display = (if (hasPending) pendingName else null)
+                        val group = pendingGroup ?: txtGroup ?: DEFAULT_GROUP
+                        val display = pending?.name
                             ?: name?.ifEmpty { null }
                             ?: fallbackName(text, urlStart, lineEnd)
+                        val tvgName = pending?.tvgName
+                        val responseTimeMs = pending?.responseTimeMs
+                        var entry = tvgName?.let(namedChannels::get)
 
                         // 多线路：TXT 常见 "url1#url2#url3"。
                         // 先判断行内是否有 '#'，避免 String.indexOf 扫到文件尾（O(n^2)）。
                         var segStart = urlStart
-                        var lineIdx = 1
                         while (segStart < lineEnd) {
                             var segEnd = segStart
                             while (segEnd < lineEnd && text[segEnd] != '#') segEnd++
@@ -90,28 +84,26 @@ object M3uParser {
                             if (e0 > s0) {
                                 val url = text.substring(s0, e0)
                                 if (isPlayableUrl(url)) {
-                                    val chName = if (lineIdx == 1) display else "$display·线路$lineIdx"
-                                    out.add(
-                                        Channel(
-                                            id = stableId(url),
-                                            num = num++,
-                                            name = chName,
-                                            url = url,
-                                            group = group,
-                                            logo = if (hasPending) pendingLogo else null,
-                                            tvgId = if (hasPending) pendingTvgId else null
-                                        )
-                                    )
-                                    groupSet.add(group)
-                                    lineIdx++
+                                    if (entry == null) {
+                                        entry = ChannelEntry(display, group, pending?.logo, pending?.tvgId)
+                                        entries.add(entry)
+                                        if (tvgName != null) namedChannels[tvgName] = entry
+                                        groupSet.add(group)
+                                    }
+                                    val previous = entry.lines[url]
+                                    if (previous == null || responseTimeMs != null &&
+                                        (previous.responseTimeMs == null || responseTimeMs < previous.responseTimeMs)
+                                    ) {
+                                        entry.lines[url] = ChannelLine(url, responseTimeMs)
+                                    }
                                 }
                             }
                             if (segEnd >= lineEnd) break
                             segStart = segEnd + 1
                         }
                     }
-                    pendingName = null; pendingLogo = null; pendingGroup = null; pendingTvgId = null
-                    hasPending = false
+                    pending = null
+                    pendingGroup = null
                 }
             }
             pos = end + 1
@@ -121,23 +113,38 @@ object M3uParser {
         // 「全部频道」永远排第一
         groups.add(ALL)
         groups.addAll(groupSet)
-        return ParseResult(out, groups, tvgUrl)
+        val channels = entries.mapIndexed { i, entry ->
+            val lines = entry.lines.values.toList()
+            Channel(stableId(lines.first().url), startNum + i, entry.name, lines, entry.group, entry.logo, entry.tvgId)
+        }
+        return ParseResult(channels, groups, tvgUrl)
     }
 
     const val ALL = "全部频道"
 
-    /** 频道 id 用 url 的稳定散列，跨次启动、跨列表刷新都不变，收藏才不会丢。 */
+    /** 频道 id 沿用第一条线路的 URL 散列。 */
     fun stableId(url: String): Long {
         var h = 1125899906842597L
         for (i in url.indices) h = 31 * h + url[i].code.toLong()
         return h and 0x7FFFFFFFFFFFFFFFL
     }
 
+    private class ChannelEntry(
+        val name: String,
+        val group: String,
+        val logo: String?,
+        val tvgId: String?
+    ) {
+        val lines = LinkedHashMap<String, ChannelLine>()
+    }
+
     private class ExtInf(
         val name: String?,
         val logo: String?,
         val group: String?,
-        val tvgId: String?
+        val tvgId: String?,
+        val tvgName: String?,
+        val responseTimeMs: Int?
     )
 
     /** 解析 `#EXTINF:-1 tvg-id="x" group-title="y",频道名`，正确处理引号内的逗号。 */
@@ -146,6 +153,8 @@ object M3uParser {
         var logo: String? = null
         var group: String? = null
         var tvgId: String? = null
+        var tvgName: String? = null
+        var responseTimeMs: Int? = null
 
         var i = start
         var inQuote = false
@@ -193,11 +202,12 @@ object M3uParser {
                 "tvg-logo" -> logo = value.ifEmpty { null }
                 "group-title" -> group = value.ifEmpty { null }
                 "tvg-id" -> tvgId = value.ifEmpty { null }
-                "tvg-name" -> if (name == null) name = value.ifEmpty { null }
+                "tvg-name" -> tvgName = value.trim().ifEmpty { null }
+                "response-time" -> responseTimeMs = value.trim().removeSuffix("ms").trim().toIntOrNull()?.takeIf { it >= 0 }
             }
         }
         // group 为空时退回 tvg-id 前缀太玄学，这里直接留空由上层归入「未分组」
-        return ExtInf(name, logo, group, tvgId)
+        return ExtInf(name ?: tvgName, logo, group, tvgId, tvgName, responseTimeMs)
     }
 
     private fun attrValue(text: String, start: Int, end: Int, key: String): String? {

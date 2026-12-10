@@ -15,10 +15,12 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.TsExtractor
+import com.minitv.live.data.ChannelLine
 import com.minitv.live.data.Net
 import com.minitv.live.data.Repo
 import com.minitv.live.util.StreamKind
 import okhttp3.Call
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.Closeable
 import java.net.InetAddress
@@ -36,6 +38,11 @@ internal class SourceFactory(context: Context, private val repo: Repo) : Closeab
     private val http = OkHttpClient.Builder()
         .connectTimeout(Net.CONNECT_TIMEOUT.toLong(), TimeUnit.MILLISECONDS)
         .readTimeout(Net.READ_TIMEOUT.toLong(), TimeUnit.MILLISECONDS)
+        .dispatcher(Dispatcher().apply {
+            // 同一主机的线路也应一起比较，避免排队时间影响结果。
+            maxRequests = 24
+            maxRequestsPerHost = maxRequests
+        })
         .build()
 
     /**
@@ -77,6 +84,9 @@ internal class SourceFactory(context: Context, private val repo: Repo) : Closeab
             }
         }
     }
+
+    fun probeLines(lines: List<ChannelLine>, input: InputScope, onDone: (ChannelLine?) -> Unit): Boolean =
+        probeHttpLines(http, lines, input, onDone)
 
     fun build(
         url: String,

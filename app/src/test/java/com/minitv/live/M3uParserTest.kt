@@ -1,5 +1,6 @@
 package com.minitv.live
 
+import com.minitv.live.data.ChannelLine
 import com.minitv.live.data.M3uParser
 import com.minitv.live.data.Net
 import org.junit.Assert.assertEquals
@@ -70,16 +71,41 @@ class M3uParserTest {
     }
 
     @Test
-    fun `多线路按井号拆分`() {
+    fun `同一行 TXT 的井号分隔地址属于同一频道`() {
         val text = """
             央视,#genre#
             CCTV-1,http://a/1#http://a/1b#http://a/1c
         """.trimIndent()
         val r = M3uParser.parse(text)
-        assertEquals(3, r.channels.size)
-        assertEquals("CCTV-1", r.channels[0].name)
-        assertEquals("CCTV-1·线路2", r.channels[1].name)
-        assertEquals("http://a/1b", r.channels[1].url)
+        val ch = r.channels.single()
+        assertEquals("CCTV-1", ch.name)
+        assertEquals(listOf("http://a/1", "http://a/1b", "http://a/1c"), ch.lines.map { it.url })
+    }
+
+    @Test
+    fun `相同 tvg-name 共用频道号并保留线路顺序与耗时`() {
+        val text = """
+            #EXTM3U
+            #EXTINF:-1 tvg-name="CCTV2" group-title="央视" tvg-id="cctv2" response-time="120ms",CCTV-2
+            http://a/2.m3u8
+            #EXTINF:-1 tvg-name="CCTV3",CCTV-3
+            http://a/3.m3u8
+            #EXTINF:-1 tvg-name="CCTV2" group-title="其他" response-time="30ms",CCTV2 高清
+            https://b/2.m3u8
+            #EXTINF:-1 tvg-name="CCTV2" response-time="80ms",CCTV2
+            http://a/2.m3u8
+            #EXTINF:-1 tvg-id="cctv2",CCTV-2
+            http://c/2.m3u8
+        """.trimIndent()
+
+        val r = M3uParser.parse(text, startNum = 9)
+        assertEquals(listOf(9, 10, 11), r.channels.map { it.num })
+        assertEquals(listOf("CCTV-2", "CCTV-3", "CCTV-2"), r.channels.map { it.name })
+        assertEquals(listOf(M3uParser.ALL, "央视", "未分组"), r.groups)
+        val ch = r.channels.first()
+        assertEquals("cctv2", ch.tvgId)
+        assertEquals(M3uParser.stableId("http://a/2.m3u8"), ch.id)
+        assertEquals(listOf(ChannelLine("http://a/2.m3u8", 80), ChannelLine("https://b/2.m3u8", 30)), ch.lines)
     }
 
     @Test

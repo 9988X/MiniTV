@@ -36,6 +36,7 @@ import androidx.media3.common.VideoSize
 import com.minitv.live.App
 import com.minitv.live.R
 import com.minitv.live.data.Channel
+import com.minitv.live.data.ChannelLine
 import com.minitv.live.data.Repo
 import com.minitv.live.player.PlayerEngine
 import com.minitv.live.util.ProblemFeedback
@@ -52,6 +53,7 @@ private const val PICK_SOURCE_FILE = 1
  *
  * 除了设置，没有第二个页面：
  *   ↑ / ↓   换台（等待首帧时在视频正中显示加载动画）
+ *   ← / →   切换当前频道的线路
  *   OK      打开频道抽屉（列表里 OK 直接切台）
  *   空格    打开 OSD；OSD 里 ← → 选择、OK 执行、BACK 收起
  *   返回    退出应用；播放信息打开时先收信息卡
@@ -114,6 +116,8 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
 
     private var channels: List<Channel> = emptyList()
     private var index = 0
+    private var lineIndex = 0
+    private val remainingLines = ArrayDeque<ChannelLine>()
     private var zapCandidate: Int? = null
     private var zapKeyAt = 0L
     private var tuneRequestedAt = 0L
@@ -637,17 +641,38 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
             return
         }
         tuneRequestedAt = requestedAt
-
+        remainingLines.clear()
         bindChannelUi(ch)
-        setStatus(null)
-
-        val kind = Sniffer.guessFromUrl(ch.url)
-        currentKind = kind
-        armFirstFrameTimeout()
-        feedback.record { "开始播放 频道=${ch.num} 协议=$kind 距操作=${SystemClock.elapsedRealtime() - requestedAt}ms" }
-        Log.i("MinitvZap", "tune channel=${ch.num} intent=${SystemClock.elapsedRealtime() - requestedAt}ms")
-        engine.start(ch.url, kind)
         repo.pushHistory(ch.id)
+        if (ch.lines.size == 1) {
+            playLine(ch, ch.lines.first())
+            return
+        }
+
+        val preferred = ch.lines.sortedBy { it.responseTimeMs ?: Int.MAX_VALUE }
+        lineIndex = ch.lines.indexOf(preferred.first())
+        firstFrame = false
+        main.removeCallbacks(firstFrameTimeout)
+        videoLoading.visibility = View.VISIBLE
+        setStatus(null)
+        engine.selectLine(preferred) { line ->
+            remainingLines.addAll(preferred)
+            remainingLines.remove(line)
+            playLine(ch, line)
+        }
+    }
+
+    private fun playLine(ch: Channel, line: ChannelLine) {
+        lineIndex = ch.lines.indexOf(line)
+        val number = lineIndex + 1
+        val kind = Sniffer.guessFromUrl(line.url)
+        currentKind = kind
+        setStatus(null)
+        armFirstFrameTimeout()
+        val waitMs = SystemClock.elapsedRealtime() - tuneRequestedAt
+        feedback.record { "开始播放 频道=${ch.num} 线路=$number/${ch.lines.size} 协议=$kind 距操作=${waitMs}ms" }
+        Log.i("MinitvZap", "tune channel=${ch.num} line=$number/${ch.lines.size} intent=${waitMs}ms")
+        engine.start(line.url, kind)
 
         // 播放信息开着时换台：面板不收起，数字直接换成新台的
         if (info.visible) {
@@ -655,6 +680,18 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
             bindInfo()
             main.postDelayed(infoTick, 1000)
         }
+    }
+
+    private fun switchLine(delta: Int) {
+        val ch = currentChannel() ?: return
+        if (!foreground) return
+        clearTuneIntent()
+        freezeCurrentFrame()
+        remainingLines.clear()
+        tuneRequestedAt = SystemClock.elapsedRealtime()
+        val target = (lineIndex + delta + ch.lines.size) % ch.lines.size
+        playLine(ch, ch.lines[target])
+        showToast("线路 ${target + 1}/${ch.lines.size}")
     }
 
     private fun armFirstFrameTimeout() {
@@ -673,6 +710,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     // ------------------------------------------------------------ 回调
 
     override fun onFirstFrame(elapsedMs: Long) {
+        remainingLines.clear()
         firstFrame = true
         stopWaitingForFirstFrame()
         setStatus(null)
@@ -699,6 +737,11 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     }
 
     override fun onError(message: String) {
+        val ch = currentChannel()
+        if (foreground && !firstFrame && ch != null && remainingLines.isNotEmpty()) {
+            playLine(ch, remainingLines.removeFirst())
+            return
+        }
         feedback.record { "显示播放错误 频道=${currentChannel()?.num} 协议=$currentKind" }
         firstFrame = false
         stopWaitingForFirstFrame()
@@ -1173,6 +1216,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         statusHint?.apply {
             this.text = when {
                 empty -> "先添加一个 m3u / txt 播放源。"
+                isTv && (currentChannel()?.lines?.size ?: 0) > 1 -> "按 ← / → 切换线路，或按 ↑ / ↓ 换台"
                 isTv -> "按 ↑ / ↓ 换台，或重试当前台"
                 else -> "上下滑动换台，或重试当前台"
             }
@@ -1286,7 +1330,15 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
             return super.dispatchKeyEvent(event)
         }
 
-        // 空闲态只认 DOWN；UP 一律放行（这里的键都不靠 UP 触发）
+        if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (osdPanel.isShown || digitHud.isShown) return super.dispatchKeyEvent(event)
+            if ((currentChannel()?.lines?.size ?: 0) > 1) {
+                if (down && event.repeatCount == 0) switchLine(if (code == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1)
+                return true
+            }
+        }
+
+        // 其它空闲态快捷键只处理 DOWN。
         if (!down) return super.dispatchKeyEvent(event)
         return when (code) {
             KeyEvent.KEYCODE_DPAD_UP -> { zap(-1); true }

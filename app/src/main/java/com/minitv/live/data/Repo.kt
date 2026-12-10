@@ -50,6 +50,8 @@ class Repo(private val context: Context) {
     @Volatile var channels: List<Channel> = emptyList()
         private set
 
+    @Volatile private var channelAliases: Map<Long, Long> = emptyMap()
+
     @Volatile var groups: List<String> = listOf(M3uParser.ALL)
         private set
 
@@ -88,7 +90,7 @@ class Repo(private val context: Context) {
             clearChannels()
             return false
         }
-        channels = list
+        replaceChannels(list)
         groups = buildGroups(list)
         return true
     }
@@ -235,7 +237,7 @@ class Repo(private val context: Context) {
         }
         edit.apply()
 
-        channels = parsed.channels
+        replaceChannels(parsed.channels)
         groups = parsed.groups
         post { cb.onDone(true, "导入 $count 个频道", count) }
         return true
@@ -274,41 +276,51 @@ class Repo(private val context: Context) {
     private fun reloadInternal(id: Long) {
         val list = readChannels(listFile(id))
         if (list.isNotEmpty()) {
-            channels = list
+            replaceChannels(list)
             groups = buildGroups(list)
         }
     }
 
     // ---------------------------------------------------------------- 收藏 / 历史
 
-    fun favorites(): MutableSet<Long> {
+    private fun storedFavorites(): MutableSet<Long> {
         val raw = prefs.getStringSet("fav", null) ?: return HashSet()
         return HashSet(raw.mapNotNull { it.toLongOrNull() })
     }
 
-    fun isFavorite(id: Long): Boolean = prefs.getStringSet("fav", null)?.contains(id.toString()) == true
+    fun favorites(): Set<Long> = storedFavorites().mapTo(HashSet(), ::canonicalChannelId)
+
+    fun isFavorite(id: Long): Boolean = id in favorites()
 
     fun toggleFavorite(id: Long): Boolean {
-        val cur = favorites()
-        val added = if (cur.contains(id)) { cur.remove(id); false } else { cur.add(id); true }
+        val cur = storedFavorites()
+        val added = !cur.removeAll { canonicalChannelId(it) == id }
+        if (added) cur.add(id)
         prefs.edit().putStringSet("fav", cur.map { it.toString() }.toHashSet()).apply()
         return added
     }
 
-    fun history(): List<Long> {
+    private fun storedHistory(): List<Long> {
         val raw = prefs.getString("history", "") ?: ""
         if (raw.isEmpty()) return emptyList()
         return raw.split(',').mapNotNull { it.toLongOrNull() }
     }
 
+    fun history(): List<Long> = storedHistory().map(::canonicalChannelId).distinct()
+
     fun pushHistory(id: Long) {
         val list = ArrayList<Long>(32)
         list.add(id)
-        for (i in history()) { if (i != id && list.size < 30) list.add(i) }
+        for (i in storedHistory()) { if (canonicalChannelId(i) != id && list.size < 30) list.add(i) }
         prefs.edit().putString("history", list.joinToString(",")).apply()
     }
 
-    fun channelById(id: Long): Channel? = channels.firstOrNull { it.id == id }
+    fun channelById(id: Long): Channel? {
+        val channelId = canonicalChannelId(id)
+        return channels.firstOrNull { it.id == channelId }
+    }
+
+    private fun canonicalChannelId(id: Long): Long = channelAliases[id] ?: id
 
     // ---------------------------------------------------------------- 节目单（EPG）
 
@@ -644,8 +656,22 @@ class Repo(private val context: Context) {
     }
 
     private fun clearChannels() {
-        channels = emptyList()
+        replaceChannels(emptyList())
         groups = listOf(M3uParser.ALL)
+    }
+
+    private fun replaceChannels(list: List<Channel>) {
+        // 合并前每个 URL 都有自己的频道 ID，旧收藏和历史仍可通过这些 ID 找回。
+        val aliases = HashMap<Long, Long>()
+        for (channel in list) {
+            for (i in 1 until channel.lines.size) {
+                val id = M3uParser.stableId(channel.lines[i].url)
+                aliases.getOrPut(id) { channel.id }
+            }
+        }
+        if (aliases.isNotEmpty()) for (channel in list) aliases.remove(channel.id)
+        channelAliases = aliases
+        channels = list
     }
 
     private fun writeChannels(file: File, list: List<Channel>): Boolean {
@@ -661,7 +687,13 @@ class Repo(private val context: Context) {
                         .append(clean(c.url)).append('\t')
                         .append(clean(c.group)).append('\t')
                         .append(clean(c.logo ?: "")).append('\t')
-                        .append(clean(c.tvgId ?: "")).append('\n')
+                        .append(clean(c.tvgId ?: ""))
+                    // 老缓存只有前七列。追加首线路延迟和其余 URL、延迟对。
+                    for ((i, line) in c.lines.withIndex()) {
+                        if (i > 0) sb.append('\t').append(clean(line.url))
+                        sb.append('\t').append(line.responseTimeMs?.toString().orEmpty())
+                    }
+                    sb.append('\n')
                     w.write(sb.toString())
                 }
             }
@@ -683,12 +715,18 @@ class Repo(private val context: Context) {
                     val f = line.split('\t')
                     if (f.size < 7) continue
                     val id = f[0].toLongOrNull() ?: continue
+                    val lines = buildList {
+                        add(ChannelLine(f[3], f.getOrNull(7)?.toIntOrNull()))
+                        for (i in 8 until f.size step 2) {
+                            if (f[i].isNotEmpty()) add(ChannelLine(f[i], f.getOrNull(i + 1)?.toIntOrNull()))
+                        }
+                    }
                     out.add(
                         Channel(
                             id = id,
                             num = f[1].toIntOrNull() ?: (out.size + 1),
                             name = f[2],
-                            url = f[3],
+                            lines = lines,
                             group = f[4],
                             logo = f[5].ifEmpty { null },
                             tvgId = f[6].ifEmpty { null }

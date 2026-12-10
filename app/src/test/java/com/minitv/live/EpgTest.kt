@@ -1,6 +1,7 @@
 package com.minitv.live
 
 import com.minitv.live.data.Channel
+import com.minitv.live.data.ChannelLine
 import com.minitv.live.data.Epg
 import com.minitv.live.data.Programme
 import org.junit.Assert.assertEquals
@@ -21,7 +22,7 @@ class EpgTest {
     private var seq = 0L
     private fun ch(num: Int = 1, name: String = "CCTV1", tvgId: String? = null): Channel {
         seq++
-        return Channel(seq, num, name, "http://example/$seq", "央视", null, tvgId)
+        return Channel(seq, num, name, listOf(ChannelLine("http://example/$seq")), "央视", null, tvgId)
     }
 
     private fun prog(start: Long, stop: Long, title: String) =
@@ -160,7 +161,7 @@ class EpgTest {
     fun `同一播放地址有不同频道名时分别匹配`() {
         preferChannelName = true
         val first = ch(name = "CCTV1")
-        val second = Channel(first.id, 2, "CCTV7 军事", first.url, first.group, null, null)
+        val second = Channel(first.id, 2, "CCTV7 军事", first.lines, first.group, null, null)
         assertEquals("午夜剧场", epg.forChannel(first).first().title)
         assertEquals("军事报道", epg.forChannel(second).single().title)
     }

@@ -33,6 +33,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultAllocator
+import com.minitv.live.data.ChannelLine
 import com.minitv.live.data.Repo
 import com.minitv.live.player.rtsp.RtspException
 import com.minitv.live.util.HevcProbe
@@ -68,8 +69,9 @@ class PlayerEngine(private val context: Context, private val repo: Repo, private
 
     private var nextId = 0L
     private var active: Attempt? = null
+    private var lineProbe: InputScope? = null
     internal val probe: StreamProbe? get() = active?.probe
-    val isTuned: Boolean get() = active?.restarting == true || active != null && player?.let {
+    val isTuned: Boolean get() = lineProbe != null || active?.restarting == true || active != null && player?.let {
         it.playbackState == Player.STATE_BUFFERING || it.playbackState == Player.STATE_READY
     } == true
 
@@ -230,7 +232,35 @@ class PlayerEngine(private val context: Context, private val repo: Repo, private
         player?.setVideoSurfaceView(view)
     }
 
+    internal fun selectLine(lines: List<ChannelLine>, onSelected: (ChannelLine) -> Unit) {
+        val input = InputScope()
+        fun finish(line: ChannelLine?) {
+            if (lineProbe !== input) return
+            cancelLineProbe()
+            onSelected(line ?: lines.first())
+        }
+
+        val probing = sourceFactory.probeLines(lines, input) { line ->
+            main.postAtTime({ finish(line) }, input, SystemClock.uptimeMillis())
+        }
+        if (!probing) {
+            onSelected(lines.first())
+            return
+        }
+        stop()
+        lineProbe = input
+        main.postAtTime({ finish(null) }, input, SystemClock.uptimeMillis() + LINE_PROBE_TIMEOUT_MS)
+    }
+
+    private fun cancelLineProbe() {
+        val input = lineProbe ?: return
+        lineProbe = null
+        main.removeCallbacksAndMessages(input)
+        input.cancel()
+    }
+
     fun start(url: String, kind: StreamKind) {
+        cancelLineProbe()
         lastUrl = url
         lastKind = kind
         interlaced = memory.get(url)?.interlaced == true
@@ -311,7 +341,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo, private
             if (next.fast) main.postDelayed(liveRateTick, 200)
         } catch (e: Exception) {
             feedback.record { "起播失败 播放=$id ${e.javaClass.name}" }
-            fail(e.message ?: "起播失败")
+            postFailure { fail(e.message ?: "起播失败") }
         }
     }
 
@@ -319,6 +349,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo, private
         streamInterlaced && !deinterlaceUnavailable
 
     fun stop() {
+        cancelLineProbe()
         val old = active
         active = null
         if (old != null) feedback.record { "停止播放 播放=${old.id}" }
@@ -610,6 +641,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo, private
 
     private companion object {
         const val MAX_TRACKED_URLS = 256
+        const val LINE_PROBE_TIMEOUT_MS = 1500L
 
         val TRANSPORT_ERRORS = setOf(
             PlaybackException.ERROR_CODE_IO_UNSPECIFIED,

@@ -1,6 +1,7 @@
 package com.minitv.live
 
 import com.minitv.live.data.Channel
+import com.minitv.live.data.ChannelLine
 import com.minitv.live.util.SourceDoctor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,7 +19,7 @@ import org.junit.Test
 class SourceDoctorTest {
 
     private fun ch(url: String, i: Int = 1) =
-        Channel(i.toLong(), i, "ch$i", url, "g", null, null)
+        Channel(i.toLong(), i, "ch$i", listOf(ChannelLine(url)), "g", null, null)
 
     // ------------------------------------------------------------ 占位符
 

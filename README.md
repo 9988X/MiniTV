@@ -38,7 +38,9 @@ gh workflow run build-apk.yml --ref android
 
 每次新运行将 `versionName` 和 `versionCode` 各加 1。首次为 `1.4.1`（`versionCode` 28），版本号按十进制进位，例如 `1.4.9` → `1.5.0`、`1.9.9` → `2.0.0`。重新运行同一条记录沿用该次版本号。
 
-GitHub 打包默认使用当前运行器的调试证书。需要在多次构建间覆盖安装时，请在仓库 Actions secrets 中配置同一份正式签名的 `MINITV_KEYSTORE_BASE64`（密钥文件的 Base64 内容）、`MINITV_STORE_PASS` 和 `MINITV_KEY_PASS`。签名别名默认为 `minitv`，可通过 Actions 变量 `MINITV_KEY_ALIAS` 设置。
+GitHub 打包要求在仓库 Actions secrets 中配置 `MINITV_KEYSTORE_BASE64`（密钥文件的 Base64 内容）、`MINITV_STORE_PASS` 和 `MINITV_KEY_PASS`。签名别名默认为 `minitv`，可通过 Actions 变量 `MINITV_KEY_ALIAS` 设置。后续发版请沿用同一把签名密钥，确保用户可以保留应用数据覆盖安装。
+
+已安装旧的调试签名包时，切换到正式签名需要先卸载旧版再安装。卸载前请保存直播源等设置。
 
 ### 本地构建
 

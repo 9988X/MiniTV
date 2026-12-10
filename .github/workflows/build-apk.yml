@@ -29,11 +29,14 @@ jobs:
           MINITV_KEY_ALIAS: ${{ vars.MINITV_KEY_ALIAS || 'minitv' }}
           MINITV_KEY_PASS: ${{ secrets.MINITV_KEY_PASS }}
         run: |
-          if [[ -n "$MINITV_KEYSTORE_BASE64" ]]; then
-            mkdir -p keystore
-            printf '%s' "$MINITV_KEYSTORE_BASE64" | base64 --decode > keystore/minitv.jks
-            unset MINITV_KEYSTORE_BASE64
+          if [[ -z "$MINITV_KEYSTORE_BASE64" || -z "$MINITV_STORE_PASS" || -z "$MINITV_KEY_PASS" ]]; then
+            echo "::error::Configure MINITV_KEYSTORE_BASE64, MINITV_STORE_PASS and MINITV_KEY_PASS to sign release APKs with the same key across builds."
+            exit 1
           fi
+          umask 077
+          mkdir -p keystore
+          printf '%s' "$MINITV_KEYSTORE_BASE64" | base64 --decode > keystore/minitv.jks
+          unset MINITV_KEYSTORE_BASE64
           # Run 1 stopped before building an APK. Run 2 starts at 1.4.1.
           version_offset=$((GITHUB_RUN_NUMBER - 1))
           bash ./gradlew --no-daemon :app:assembleRelease "-PminitvVersionOffset=$version_offset"

@@ -1,8 +1,8 @@
 # MiniTV for Windows
 
-MiniTV 是面向 Windows 10 22H2 和 Windows 11 x64 的 IPTV 桌面播放器。界面沿用 Android 横屏版的左侧频道抽屉、底部播放控制和右侧播放信息。界面使用 WPF，解封装和解码使用 Windows Media Foundation，画面由 Windows Composition 合成。
+MiniTV 是面向 Windows 10 22H2 和 Windows 11 x64 的 IPTV 桌面播放器。界面沿用 Android 横屏版的左侧频道抽屉、底部播放控制和右侧播放信息。界面使用 C++ 和 Win32，解码使用 Windows Media Foundation，画面由 Windows Composition 合成。
 
-在 GitHub Releases 下载对应版本的 `MiniTV-<版本>-win-x64.exe` 后即可运行，包内已包含 .NET 运行时。[GitHub Releases](https://github.com/9988X/MiniTV/releases)
+在 GitHub Releases 下载对应版本的 `MiniTV-<版本>-win-x64.exe` 后即可直接运行。[GitHub Releases](https://github.com/9988X/MiniTV/releases)
 
 ## 使用
 
@@ -32,19 +32,22 @@ MiniTV 是面向 Windows 10 22H2 和 Windows 11 x64 的 IPTV 桌面播放器。�
 
 ## 构建
 
-安装 .NET 10 SDK 后，在仓库根目录运行以下命令。
+安装 Visual Studio 2022 或更新版本的「使用 C++ 的桌面开发」工作负载、Windows 10/11 SDK 和 CMake 3.25 或更新版本。在仓库根目录运行以下命令。
 
 ```powershell
-dotnet run --project src/MiniTV
-dotnet test MiniTV.slnx -c Release
-dotnet publish src/MiniTV -c Release -r win-x64 --self-contained -o artifacts/MiniTV-win-x64
+cmake -S . -B build -A x64
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+.\build\Release\MiniTV.exe
 ```
 
-自包含发布目录带有 .NET 运行时。完整解压后打开 `MiniTV.exe`，播放使用 Windows 自带的媒体组件。
+首次配置会下载 zlib 源码并校验 SHA-256。zlib 用于解压 `.xml.gz` 节目单，和 C++ 运行库一起静态链接到 EXE。发布时只需分发 `build/Release/MiniTV.exe`。
+
+原版的直播源、收藏、观看记录和播放设置可以直接从 `%LOCALAPPDATA%\MiniTV\library.json` 读取。
 
 ## 发布
 
-在 `windows` 分支为要发布的提交打上 `windows-v<主版本>.<次版本>.<补丁版本>` 标签并推送。GitHub Actions 会运行测试、生成自包含的单文件 EXE，并将它上传到对应的 GitHub Release。
+在 `windows` 分支为要发布的提交打上 `windows-v<主版本>.<次版本>.<补丁版本>` 标签并推送。GitHub Actions 会运行测试、生成原生单文件 EXE，并将它上传到对应的 GitHub Release。
 
 ```powershell
 git tag windows-v1.0.1

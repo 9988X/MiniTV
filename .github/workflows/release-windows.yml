@@ -17,43 +17,33 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Run tests
-        run: dotnet test MiniTV.slnx -c Release
-
-      - name: Package Windows x64 EXE
+      - name: Build and test Windows x64
+        id: build
         shell: pwsh
         run: |
           if ($env:GITHUB_REF_NAME -cnotmatch '^windows-v([0-9]+\.[0-9]+\.[0-9]+)$') {
             throw 'Expected a windows-vMAJOR.MINOR.PATCH tag.'
           }
           $version = $Matches[1]
-          $publishDir = Join-Path $env:RUNNER_TEMP 'MiniTV-win-x64'
-
-          dotnet publish src/MiniTV/MiniTV.csproj -c Release -r win-x64 --self-contained `
-            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:DebugType=None "-p:Version=$version" -o $publishDir
+          cmake -S . -B build -A x64 "-DMINITV_VERSION=$version"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $files = @(Get-ChildItem -LiteralPath $publishDir -Force)
-          if ($files.Count -ne 1 -or $files[0].Name -ne 'MiniTV.exe' -or $files[0].PSIsContainer) {
-            throw 'The publish output must contain only MiniTV.exe.'
-          }
-
           $asset = Join-Path $env:RUNNER_TEMP "MiniTV-$version-win-x64.exe"
-          Move-Item -LiteralPath $files[0].FullName -Destination $asset
-          "MINITV_RELEASE_EXE=$asset" >> $env:GITHUB_ENV
+          Copy-Item -LiteralPath 'build/Release/MiniTV.exe' -Destination $asset
+          "asset=$asset" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_EXE: ${{ steps.build.outputs.asset }}
+          VERSION: ${{ steps.build.outputs.version }}
         run: |
-          $tag = $env:GITHUB_REF_NAME
-          $versionLabel = $tag -replace '^windows-', ''
-          gh release create $tag $env:MINITV_RELEASE_EXE --repo $env:GITHUB_REPOSITORY --verify-tag `
-            --title "MiniTV Windows $versionLabel" --latest=false `
-            --notes '适用于 Windows 10 22H2 和 Windows 11 x64。下载 EXE 后可直接运行，包内已包含 .NET 运行时。'
+          gh release create $env:GITHUB_REF_NAME $env:RELEASE_EXE --repo $env:GITHUB_REPOSITORY --verify-tag `
+            --title "MiniTV Windows v$env:VERSION" --latest=false `
+            --notes '适用于 Windows 10 22H2 和 Windows 11 x64。下载原生 EXE 后可直接运行。'

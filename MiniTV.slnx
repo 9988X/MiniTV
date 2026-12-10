@@ -1,4 +1,0 @@
-<Solution>
-  <Project Path="src/MiniTV/MiniTV.csproj" />
-  <Project Path="tests/MiniTV.Tests/MiniTV.Tests.csproj" />
-</Solution>

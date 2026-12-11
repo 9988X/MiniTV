@@ -88,7 +88,7 @@ Library Library::Load(const std::filesystem::path& path)
                 source.channels.push_back({static_cast<int>(source.channels.size() + 1),
                     std::wstring(channel.GetNamedString(L"Name")), std::wstring(channel.GetNamedString(L"Address")),
                     std::wstring(channel.GetNamedString(L"Group")), OptionalString(channel, L"Logo"),
-                    OptionalString(channel, L"GuideId")});
+                    OptionalString(channel, L"GuideId"), {OptionalString(channel, L"UserAgent"), OptionalString(channel, L"Referer")}});
             }
             library.sources.push_back(std::move(source));
         }
@@ -137,6 +137,10 @@ void Library::Save(const std::filesystem::path& path) const
             StringField(entry, L"Group", channel.group);
             StringField(entry, L"Logo", channel.logo, true);
             StringField(entry, L"GuideId", channel.guideId, true);
+            if (!channel.headers.userAgent.empty())
+                StringField(entry, L"UserAgent", channel.headers.userAgent);
+            if (!channel.headers.referer.empty())
+                StringField(entry, L"Referer", channel.headers.referer);
             channels.Append(entry);
         }
         object.Insert(L"Channels", channels);

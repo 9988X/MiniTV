@@ -1,7 +1,9 @@
 #include "Playback.hpp"
 #include "LiveInput.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cwctype>
 #include <format>
 #include <utility>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -70,7 +72,7 @@ struct Playback::Attempt {
     Channel channel;
     PlaybackOptions options;
     Uri uri{nullptr};
-    bool retry{}, fast{}, finite{}, rateUnsupported{};
+    bool retry{}, fast{}, finite{}, rateUnsupported{}, hasChannelHeaders{};
     std::stop_source stop;
     std::shared_ptr<LiveInput> input;
     MediaPlayer player{nullptr};
@@ -114,6 +116,16 @@ void Playback::Start(Channel channel, PlaybackOptions options, Clock::time_point
     publish_({.status = retry ? L"正在重新连接…" : L"正在连接直播…", .connecting = true});
     try {
         const auto scheme = Scheme(attempt->channel.address);
+        if (scheme == L"http" || scheme == L"https") {
+            const auto applyHeader = [&](std::wstring& setting, const std::wstring& value) {
+                if (!value.empty() && std::ranges::none_of(value, [](wchar_t c) { return iswcntrl(c); })) {
+                    setting = value;
+                    attempt->hasChannelHeaders = true;
+                }
+            };
+            applyHeader(attempt->options.userAgent, attempt->channel.headers.userAgent);
+            applyHeader(attempt->options.referer, attempt->channel.headers.referer);
+        }
         const bool datagram = scheme == L"udp" || scheme == L"rtp";
         attempt->fast = datagram || scheme == L"rtsp" || scheme == L"rtsps";
         attempt->rate = attempt->fast ? RefillRate : 1;
@@ -144,16 +156,27 @@ winrt::fire_and_forget Playback::Open(std::shared_ptr<Attempt> attempt)
             result.finite = true;
             const auto file = Wait(StorageFile::GetFileFromPathAsync(FilePath(attempt->uri)), stop);
             result.source = MediaSource::CreateFromStorageFile(file);
-        } else if (IsHls(attempt->uri)) {
-            result.http = CreateHttpClient(attempt->options);
-            const auto adaptive = Wait(AdaptiveMediaSource::CreateFromUriAsync(attempt->uri, result.http), stop);
-            if (adaptive.Status() != AdaptiveMediaSourceCreationStatus::Success)
-                Fail(std::format(L"Windows 无法打开 HLS 列表（{}）。", static_cast<int>(adaptive.Status())));
-            result.adaptive = adaptive.MediaSource();
-            result.finite = !result.adaptive.IsLive();
-            result.source = MediaSource::CreateFromAdaptiveMediaSource(result.adaptive);
         } else {
-            result.source = MediaSource::CreateFromUri(attempt->uri);
+            const bool hls = IsHls(attempt->uri);
+            // Channels with their own headers can redirect to an HLS manifest from a URL without an HLS suffix.
+            if (hls || attempt->hasChannelHeaders) {
+                auto http = CreateHttpClient(attempt->options);
+                const auto adaptive = Wait(AdaptiveMediaSource::CreateFromUriAsync(attempt->uri, http), stop);
+                const auto status = adaptive.Status();
+                if (status == AdaptiveMediaSourceCreationStatus::Success) {
+                    result.http = std::move(http);
+                    result.adaptive = adaptive.MediaSource();
+                    result.finite = !result.adaptive.IsLive();
+                    result.source = MediaSource::CreateFromAdaptiveMediaSource(result.adaptive);
+                } else if (hls || (status != AdaptiveMediaSourceCreationStatus::UnsupportedManifestContentType &&
+                                   status != AdaptiveMediaSourceCreationStatus::ManifestParseFailure)) {
+                    if (const auto response = adaptive.HttpResponseMessage(); response && !response.IsSuccessStatusCode())
+                        Fail(std::format(L"服务器返回 HTTP {}。", static_cast<int>(response.StatusCode())));
+                    Fail(std::format(L"Windows 无法打开 HLS 列表（{}）。", static_cast<int>(status)));
+                }
+            }
+            if (!result.source)
+                result.source = MediaSource::CreateFromUri(attempt->uri);
         }
     } catch (const winrt::hresult_error& error) {
         result.error = error.message();

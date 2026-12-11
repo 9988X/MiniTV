@@ -259,9 +259,9 @@ static std::wstring ResolvedMedia(const Uri& origin, std::wstring_view value, bo
     return {};
 }
 
-static size_t Alternate(std::wstring_view address)
+static size_t AddressSeparator(std::wstring_view address, wchar_t separator)
 {
-    for (auto mark = address.find(L'#'); mark != address.npos; mark = address.find(L'#', mark + 1)) {
+    for (auto mark = address.find(separator); mark != address.npos; mark = address.find(separator, mark + 1)) {
         auto start = mark + 1;
         while (start < address.size() && iswspace(address[start]))
             ++start;
@@ -275,11 +275,23 @@ static size_t Alternate(std::wstring_view address)
     return address.npos;
 }
 
+static Uri FirstGuideUri(std::wstring_view urls, const Uri& origin)
+{
+    while (!urls.empty()) {
+        const auto comma = AddressSeparator(urls, L',');
+        if (auto uri = WebUri(Trim(urls.substr(0, comma)), origin))
+            return uri;
+        urls.remove_prefix(comma == urls.npos ? urls.size() : comma + 1);
+    }
+    return nullptr;
+}
+
 PlaylistSource ParsePlaylist(std::wstring_view text, const Uri& origin, std::wstring name)
 {
     constexpr auto defaultGroup = L"未分组";
     PlaylistSource source{std::wstring(origin.AbsoluteUri()), std::move(name), {}, {}};
     std::wstring title, logo, guideId, pendingGroup;
+    PlaybackOptions headers;
     std::wstring group = defaultGroup;
     bool metadata = false;
     while (!text.empty() && text.front() == L'\ufeff')
@@ -294,15 +306,19 @@ PlaylistSource ParsePlaylist(std::wstring_view text, const Uri& origin, std::wst
         if (line[0] == L'#') {
             const auto tag = Lower(std::wstring_view(line).substr(0, 8));
             if (tag.starts_with(L"#ext-x-")) {
-                source.channels.assign(1, Channel{1, std::filesystem::path(source.name).stem().wstring(),
-                    source.address, defaultGroup, {}, {}});
-                return source;
+                const auto hlsTag = Lower(std::wstring_view(line).substr(0, line.find(L':')));
+                if (hlsTag == L"#ext-x-targetduration" || hlsTag == L"#ext-x-stream-inf" ||
+                    hlsTag == L"#ext-x-i-frame-stream-inf" || hlsTag == L"#ext-x-media") {
+                    source.channels.assign(1, Channel{1, std::filesystem::path(source.name).stem().wstring(),
+                        source.address, defaultGroup, {}, {}});
+                    return source;
+                }
             }
             if (tag.starts_with(L"#extm3u")) {
                 auto attributes = Attributes(line);
-                auto guide = WebUri(attributes[L"x-tvg-url"], origin);
+                auto guide = FirstGuideUri(attributes[L"x-tvg-url"], origin);
                 if (!guide)
-                    guide = WebUri(attributes[L"url-tvg"], origin);
+                    guide = FirstGuideUri(attributes[L"url-tvg"], origin);
                 if (guide)
                     source.guideUrl = guide.AbsoluteUri();
             } else if (tag == L"#extinf:") {
@@ -315,6 +331,7 @@ PlaylistSource ParsePlaylist(std::wstring_view text, const Uri& origin, std::wst
                 logo = image ? std::wstring(image.AbsoluteUri()) : L"";
                 guideId = attributes[L"tvg-id"];
                 pendingGroup = attributes[L"group-title"];
+                headers = {std::move(attributes[L"http-user-agent"]), std::move(attributes[L"http-referer"])};
                 metadata = true;
             } else if (tag == L"#extgrp:") {
                 pendingGroup = Trim(std::wstring_view(line).substr(8));
@@ -340,7 +357,7 @@ PlaylistSource ParsePlaylist(std::wstring_view text, const Uri& origin, std::wst
         int alternate = 1;
         std::wstring_view addresses(location);
         while (!addresses.empty()) {
-            const auto split = Alternate(addresses);
+            const auto split = AddressSeparator(addresses, L'#');
             auto address = ResolvedMedia(origin, Trim(addresses.substr(0, split)), hasTitle || metadata);
             addresses.remove_prefix(split == addresses.npos ? addresses.size() : split + 1);
             if (address.empty())
@@ -355,13 +372,14 @@ PlaylistSource ParsePlaylist(std::wstring_view text, const Uri& origin, std::wst
             if (alternate > 1)
                 label += L"·线路" + std::to_wstring(alternate);
             source.channels.push_back({static_cast<int>(source.channels.size()) + 1, std::move(label), std::move(address),
-                pendingGroup.empty() ? group : pendingGroup, logo, guideId});
+                pendingGroup.empty() ? group : pendingGroup, logo, guideId, headers});
             ++alternate;
         }
         title.clear();
         logo.clear();
         guideId.clear();
         pendingGroup.clear();
+        headers = {};
         metadata = false;
     }
     return source;

@@ -46,6 +46,22 @@ http://streams.test/live?options=a,b
         L"https://iptv.test/list/logos/1.png", L"007"});
     Require(source.channels[1] == Channel{2, L"综合", L"http://streams.test/live?options=a,b", L"央视", {}, {}});
 
+    const auto aptv = ParsePlaylist(LR"(#EXTM3U x-tvg-url="https://epg.test/tv.xml.gz,https://epg.test/tv.xml" catchup="append"
+#EXT-X-APP APTV
+#EXT-X-APTV-TYPE remote
+#EXT-X-SUB-URL https://iptv.test/list.m3u
+#EXT-X-APTV-LATENCY: FALSE
+#EXTINF:-1 tvg-id="CCTV1" group-title="央视IPV4" http-user-agent="AptvPlayer-UA" http-referer="https://tv.test/",CCTV1
+http://streams.test/live.php?id=CCTV1
+#EXTINF:-1 group-title="历年春晚",春晚1983
+https://streams.test/1983.mp4
+)", Uri(L"https://iptv.test/list.m3u"), L"list.m3u");
+    Require(aptv.guideUrl == L"https://epg.test/tv.xml.gz");
+    Require(aptv.channels.size() == 2);
+    Require(aptv.channels[0] == Channel{1, L"CCTV1", L"http://streams.test/live.php?id=CCTV1", L"央视IPV4", {}, L"CCTV1",
+        {L"AptvPlayer-UA", L"https://tv.test/"}});
+    Require(aptv.channels[1] == Channel{2, L"春晚1983", L"https://streams.test/1983.mp4", L"历年春晚", {}, {}});
+
     const std::string gbk = "\xd1\xeb\xca\xd3,#genre#\r\nCCTV1 \xd7\xdb\xba\xcf,udp://239.1.1.1:8000#rtp://@239.1.1.2:8000";
     const auto grouped = ParsePlaylist(DecodePlaylist({reinterpret_cast<const std::uint8_t*>(gbk.data()), gbk.size()}),
         Uri(L"file:///C:/live.txt"), L"live.txt");
@@ -56,6 +72,9 @@ http://streams.test/live?options=a,b
     const auto hls = ParsePlaylist(L"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nvideo.ts\n#EXT-X-ENDLIST",
         Uri(L"http://iptv.test/hd.m3u8"), L"hd.m3u8");
     Require(hls.channels.size() == 1 && hls.channels.front().address == L"http://iptv.test/hd.m3u8");
+    const auto master = ParsePlaylist(L"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nvideo.m3u8",
+        Uri(L"http://iptv.test/master.m3u8"), L"master.m3u8");
+    Require(master.channels.size() == 1 && master.channels.front().address == L"http://iptv.test/master.m3u8");
     const auto local = ParsePlaylist(L"#EXTINF:-1,样片\n录制.ts", FileUri(L"C:\\TV\\列表.m3u"), L"列表.m3u");
     Require(local.channels.size() == 1 && FilePath(Uri(local.channels.front().address)) == L"C:\\TV\\录制.ts");
     Require(ParsePlaylist(L"#EXTINF:-1,样片\nfile:///C:/TV/录制.ts", Uri(L"https://iptv.test/list.m3u"), L"list.m3u").channels.empty());
@@ -104,12 +123,15 @@ static void LibraryMigration()
         Require(state.ActiveSource() && state.ActiveSource()->name == L"节目");
         Require(state.ActiveSource()->guideUrl.empty() && state.preferGuideName && state.playback.userAgent == L"旧客户端");
         auto refreshed = *state.ActiveSource();
+        Require(refreshed.channels[0].headers == PlaybackOptions{});
         state.Watch(refreshed.channels[0]);
         refreshed.channels[0].name = L"综合高清";
+        refreshed.channels[0].headers = {L"AptvPlayer-UA", L"https://iptv.test/channel"};
         state.Import(std::move(refreshed), false);
         state.Save(path);
         const auto loaded = Library::Load(path);
         Require(loaded.ActiveSource() && loaded.ActiveSource()->channels[0].name == L"综合高清");
+        Require(loaded.ActiveSource()->channels[0].headers == PlaybackOptions{L"AptvPlayer-UA", L"https://iptv.test/channel"});
         Require(loaded.favorites == std::vector<std::wstring>{L"http://iptv.test/stream.ts"} && loaded.history == loaded.favorites);
         state.Remove(state.activeAddress);
         state.Save(path);

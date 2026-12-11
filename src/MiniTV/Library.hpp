@@ -18,9 +18,15 @@ using Uri = winrt::Windows::Foundation::Uri;
 using Clock = std::chrono::steady_clock;
 using WallClock = std::chrono::system_clock;
 
+struct PlaybackOptions {
+    std::wstring userAgent, referer;
+    bool operator==(const PlaybackOptions&) const = default;
+};
+
 struct Channel {
     int number{};
     std::wstring name, address, group, logo, guideId;
+    PlaybackOptions headers{};
     bool operator==(const Channel&) const = default;
 };
 
@@ -28,11 +34,6 @@ struct PlaylistSource {
     std::wstring address, name;
     std::vector<Channel> channels;
     std::wstring guideUrl;
-};
-
-struct PlaybackOptions {
-    std::wstring userAgent, referer;
-    bool operator==(const PlaybackOptions&) const = default;
 };
 
 struct Library {

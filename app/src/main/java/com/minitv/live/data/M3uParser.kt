@@ -1,16 +1,18 @@
 package com.minitv.live.data
 
+import java.net.URI
+
 /**
  * m3u / m3u8 / txt 播放列表解析。
  *
- * 手写逐行扫描，不用正则、不用 split：2 万行列表实测 ~20ms（中端盒子），
+ * 频道行手写逐行扫描，实测 2 万行约 20ms（中端盒子）。
  * 正则版本要 300ms 以上，且会在解析期产生大量临时对象触发 GC 卡顿。
  */
 object M3uParser {
 
     private const val DEFAULT_GROUP = "未分组"
 
-    fun parse(text: String, startNum: Int = 1): ParseResult {
+    fun parse(text: String, startNum: Int = 1, sourceUrl: String? = null): ParseResult {
         val entries = ArrayList<ChannelEntry>(256)
         val namedChannels = HashMap<String, ChannelEntry>()
         val groupSet = LinkedHashSet<String>()
@@ -20,8 +22,9 @@ object M3uParser {
         var pendingGroup: String? = null
 
         var txtGroup: String? = null
+        var hasHeader = false
         val n = text.length
-        var pos = 0
+        var pos = if (text.startsWith('\uFEFF')) 1 else 0
 
         while (pos < n) {
             var end = text.indexOf('\n', pos)
@@ -39,13 +42,16 @@ object M3uParser {
                         pendingGroup = pending.group
                     } else if (len > 9 && text.startsWith("#EXTGRP:", pos)) {
                         pendingGroup = text.substring(pos + 8, lineEnd).trim().ifEmpty { null }
-                    } else if (len > 7 && text.startsWith("#EXTM3U", pos)) {
-                        tvgUrl = attrValue(text, pos, lineEnd, "x-tvg-url")
-                            ?: attrValue(text, pos, lineEnd, "url-tvg")
-                    } else if (len > 12 && text.startsWith("#EXT-X-", pos)) {
-                        // HLS 播放列表被误当频道列表：整体忽略
+                    } else if (len >= 7 && text.startsWith("#EXTM3U", pos) && (len == 7 || text[pos + 7].isWhitespace())) {
+                        hasHeader = true
+                        if (len > 7) {
+                            tvgUrl = firstGuideUrl(attrValue(text, pos, lineEnd, "x-tvg-url"))
+                                ?: firstGuideUrl(attrValue(text, pos, lineEnd, "url-tvg"))
+                        }
+                    } else if (hasHeader && sourceUrl != null && isHlsTag(text, pos)) {
+                        return hlsChannel(sourceUrl, startNum, tvgUrl)
                     }
-                    // 其它 # 开头（#EXTVLCOPT、#KODIPROP、#EXT-X-*）直接跳过
+                    // APTV 的 #EXT-X-APP 等订阅标签可和频道条目共存。
                 } else if (containsGenre(text, pos, lineEnd)) {
                     // txt 格式的分组头：`央视,#genre#`
                     val comma = text.indexOf(',', pos)
@@ -69,6 +75,8 @@ object M3uParser {
                             ?: fallbackName(text, urlStart, lineEnd)
                         val tvgName = pending?.tvgName
                         val responseTimeMs = pending?.responseTimeMs
+                        val userAgent = pending?.userAgent
+                        val referer = pending?.referer
                         var entry = tvgName?.let(namedChannels::get)
 
                         // 多线路：TXT 常见 "url1#url2#url3"。
@@ -90,11 +98,12 @@ object M3uParser {
                                         if (tvgName != null) namedChannels[tvgName] = entry
                                         groupSet.add(group)
                                     }
-                                    val previous = entry.lines[url]
+                                    val key = Triple(url, userAgent, referer)
+                                    val previous = entry.lines[key]
                                     if (previous == null || responseTimeMs != null &&
                                         (previous.responseTimeMs == null || responseTimeMs < previous.responseTimeMs)
                                     ) {
-                                        entry.lines[url] = ChannelLine(url, responseTimeMs)
+                                        entry.lines[key] = ChannelLine(url, responseTimeMs, userAgent, referer)
                                     }
                                 }
                             }
@@ -122,6 +131,18 @@ object M3uParser {
 
     const val ALL = "全部频道"
 
+    private fun isHlsTag(text: String, pos: Int): Boolean =
+        text.startsWith("#EXT-X-TARGETDURATION:", pos) || text.startsWith("#EXT-X-STREAM-INF:", pos) ||
+            text.startsWith("#EXT-X-I-FRAME-STREAM-INF:", pos) || text.startsWith("#EXT-X-MEDIA:", pos)
+
+    private fun hlsChannel(url: String, num: Int, tvgUrl: String?): ParseResult {
+        val uri = runCatching { URI(url) }.getOrNull()
+        val name = uri?.path?.trimEnd('/')?.substringAfterLast('/')?.substringBeforeLast('.')
+            ?.takeIf { it.isNotBlank() } ?: uri?.host ?: "直播"
+        val channel = Channel(stableId(url), num, name, listOf(ChannelLine(url, isHls = true)), DEFAULT_GROUP, null, null)
+        return ParseResult(listOf(channel), listOf(ALL, DEFAULT_GROUP), tvgUrl)
+    }
+
     /** 频道 id 沿用第一条线路的 URL 散列。 */
     fun stableId(url: String): Long {
         var h = 1125899906842597L
@@ -135,7 +156,7 @@ object M3uParser {
         val logo: String?,
         val tvgId: String?
     ) {
-        val lines = LinkedHashMap<String, ChannelLine>()
+        val lines = LinkedHashMap<Triple<String, String?, String?>, ChannelLine>()
     }
 
     private class ExtInf(
@@ -144,7 +165,9 @@ object M3uParser {
         val group: String?,
         val tvgId: String?,
         val tvgName: String?,
-        val responseTimeMs: Int?
+        val responseTimeMs: Int?,
+        val userAgent: String?,
+        val referer: String?
     )
 
     /** 解析 `#EXTINF:-1 tvg-id="x" group-title="y",频道名`，正确处理引号内的逗号。 */
@@ -155,6 +178,9 @@ object M3uParser {
         var tvgId: String? = null
         var tvgName: String? = null
         var responseTimeMs: Int? = null
+        var userAgent: String? = null
+        var referer: String? = null
+        var refererFromHeader: String? = null
 
         var i = start
         var inQuote = false
@@ -204,10 +230,38 @@ object M3uParser {
                 "tvg-id" -> tvgId = value.ifEmpty { null }
                 "tvg-name" -> tvgName = value.trim().ifEmpty { null }
                 "response-time" -> responseTimeMs = value.trim().removeSuffix("ms").trim().toIntOrNull()?.takeIf { it >= 0 }
+                "http-user-agent" -> userAgent = headerValue(value)
+                "http-referer" -> referer = headerValue(value)
+                "http-header" -> if (value.substringBefore('=').trim().equals("Referer", ignoreCase = true)) {
+                    refererFromHeader = headerValue(value.substringAfter('=', ""))
+                }
             }
         }
         // group 为空时退回 tvg-id 前缀太玄学，这里直接留空由上层归入「未分组」
-        return ExtInf(name ?: tvgName, logo, group, tvgId, tvgName, responseTimeMs)
+        return ExtInf(name ?: tvgName, logo, group, tvgId, tvgName, responseTimeMs, userAgent, referer ?: refererFromHeader)
+    }
+
+    private fun headerValue(value: String): String? = value.trim().takeIf { text ->
+        text.isNotEmpty() && text.all { it in ' '..'~' }
+    }
+
+    private val guideSeparator = Regex(",\\s*(?=https?://)", RegexOption.IGNORE_CASE)
+
+    internal fun firstGuideUrl(value: String?): String? {
+        if (value.isNullOrBlank()) return null
+        val urls = guideSeparator.split(value)
+        for (item in urls) {
+            val url = item.trim()
+            val uri = runCatching { URI(url) }.getOrNull() ?: continue
+            val scheme = uri.scheme?.lowercase()
+            val valid = when (scheme) {
+                "http", "https" -> uri.host != null
+                "file" -> urls.size == 1 && !uri.rawPath.isNullOrBlank()
+                else -> false
+            }
+            if (valid && scheme != null) return scheme + url.substring(url.indexOf(':'))
+        }
+        return null
     }
 
     private fun attrValue(text: String, start: Int, end: Int, key: String): String? {

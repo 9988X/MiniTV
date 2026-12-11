@@ -27,6 +27,7 @@ object Net {
     const val CONNECT_TIMEOUT = 6000
     const val READ_TIMEOUT = 12000
     internal const val MAX_PLAYLIST_BYTES = 24 * 1024 * 1024
+    private const val MAX_REDIRECTS = 10
 
     class Result(
         val body: String?,
@@ -85,20 +86,34 @@ object Net {
             if (!url.startsWith("http://") && !url.startsWith("https://")) {
                 return fetchLocalBytes(url, maxBytes, requireComplete)
             }
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                instanceFollowRedirects = true
-                this.connectTimeout = connectTimeout
-                this.readTimeout = readTimeout
-                setRequestProperty("User-Agent", userAgent)
-                setRequestProperty("Accept", "*/*")
-                setRequestProperty("Accept-Encoding", "gzip, deflate")
-                setRequestProperty("Connection", "close")
-                referer?.let { setRequestProperty("Referer", it) }
-                etag?.let { setRequestProperty("If-None-Match", it) }
-                lastModified?.let { setRequestProperty("If-Modified-Since", it) }
+            var target = URL(url)
+            var redirects = 0
+            var code: Int
+            // HttpURLConnection 的自动跳转不会从 HTTP 切到 HTTPS。
+            while (true) {
+                val request = (target.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    this.connectTimeout = connectTimeout
+                    this.readTimeout = readTimeout
+                    setRequestProperty("User-Agent", userAgent)
+                    setRequestProperty("Accept", "*/*")
+                    setRequestProperty("Accept-Encoding", "gzip, deflate")
+                    setRequestProperty("Connection", "close")
+                    referer?.let { setRequestProperty("Referer", it) }
+                    etag?.let { setRequestProperty("If-None-Match", it) }
+                    lastModified?.let { setRequestProperty("If-Modified-Since", it) }
+                }
+                conn = request
+                code = request.responseCode
+                if (code !in 301..303 && code != 307 && code != 308) break
+                val location = request.getHeaderField("Location")?.trim()
+                if (location.isNullOrEmpty()) break
+                if (++redirects > MAX_REDIRECTS) throw IOException("重定向次数过多")
+                target = URL(target, location)
+                if (target.protocol != "http" && target.protocol != "https") throw IOException("无效的重定向地址")
+                request.disconnect()
             }
-            val code = conn.responseCode
             if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
                 return BytesResult(null, etag, lastModified, true, null, null)
             }
@@ -108,12 +123,13 @@ object Net {
             if (requireComplete && code == HttpURLConnection.HTTP_PARTIAL) {
                 return BytesResult(null, null, null, false, "播放列表下载不完整", null)
             }
-            val gzip = conn.contentEncoding?.contains("gzip", ignoreCase = true) == true
-            var bytes = conn.inputStream.use { input ->
+            val response = checkNotNull(conn)
+            val gzip = response.contentEncoding?.contains("gzip", ignoreCase = true) == true
+            var bytes = response.inputStream.use { input ->
                 val stream = if (gzip) GZIPInputStream(input) else input
                 readAll(stream, maxBytes, rejectOverflow = requireComplete)
             }
-            val contentLength = conn.getHeaderField("Content-Length")?.toLongOrNull()
+            val contentLength = response.getHeaderField("Content-Length")?.toLongOrNull()
             if (requireComplete && !gzip && contentLength != null && contentLength != bytes.size.toLong()) {
                 return BytesResult(null, null, null, false, "播放列表下载不完整", null)
             }
@@ -127,11 +143,11 @@ object Net {
             }
             return BytesResult(
                 bytes,
-                conn.getHeaderField("ETag"),
-                conn.getHeaderField("Last-Modified"),
+                response.getHeaderField("ETag"),
+                response.getHeaderField("Last-Modified"),
                 false,
                 null,
-                charsetOf(conn.contentType)
+                charsetOf(response.contentType)
             )
         } catch (e: Exception) {
             return BytesResult(null, null, null, false, e.message ?: e.javaClass.simpleName, null)

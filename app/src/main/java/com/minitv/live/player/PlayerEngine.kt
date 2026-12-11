@@ -75,8 +75,10 @@ class PlayerEngine(private val context: Context, private val repo: Repo, private
         it.playbackState == Player.STATE_BUFFERING || it.playbackState == Player.STATE_READY
     } == true
 
-    @Volatile private var lastUrl: String? = null
+    @Volatile private var lastLine: ChannelLine? = null
+    private val lastUrl: String? get() = lastLine?.url
     private var lastKind = StreamKind.UNKNOWN
+    internal val streamKind: StreamKind get() = lastKind
     private var nativeRtsp = false
     private var tsRetried = false
     private var forceRtpTcp = false
@@ -259,9 +261,10 @@ class PlayerEngine(private val context: Context, private val repo: Repo, private
         input.cancel()
     }
 
-    fun start(url: String, kind: StreamKind) {
+    internal fun start(line: ChannelLine, kind: StreamKind) {
         cancelLineProbe()
-        lastUrl = url
+        lastLine = line
+        val url = line.url
         lastKind = kind
         interlaced = memory.get(url)?.interlaced == true
         deinterlaceUnavailable = repo.deinterlace && url in deinterlaceFailures
@@ -280,7 +283,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo, private
         playInternal(rebuild = true)
     }
 
-    private fun retry(reason: String) {
+    private fun retry(reason: String, restartVideo: Boolean = true) {
         val old = active ?: return
         if (old.restarting) return
         old.restarting = true
@@ -288,13 +291,14 @@ class PlayerEngine(private val context: Context, private val repo: Repo, private
         Log.i("MinitvTune", "retry attempt=${old.id} ${reason}")
         main.post {
             if (active !== old) return@post
-            callback?.onVideoOutputRestart()
+            if (restartVideo) callback?.onVideoOutputRestart()
             playInternal()
         }
     }
 
     private fun playInternal(rebuild: Boolean = false) {
-        val url = lastUrl ?: return
+        val line = lastLine ?: return
+        val url = line.url
         val id = (++nextId).toString()
         val rtspTs = lastKind == StreamKind.RTSP && !nativeRtsp
         val next = Attempt(id, rtspTs || lastKind == StreamKind.UDP) {
@@ -319,7 +323,7 @@ class PlayerEngine(private val context: Context, private val repo: Repo, private
                 player = createPlayer()
             }
             val p = checkNotNull(player)
-            val source = sourceFactory.build(url, lastKind, id, next.input, next.probe,
+            val source = sourceFactory.build(line, lastKind, id, next.input, next.probe,
                 rtspTs, rtspHints[url], forceRtpTcp) { finalUrl ->
                 main.post {
                     if (active !== next) return@post
@@ -541,6 +545,11 @@ class PlayerEngine(private val context: Context, private val repo: Repo, private
     }
 
     private fun handleError(error: PlaybackException) {
+        if (lastKind == StreamKind.UNKNOWN && error.causedByHlsStream()) {
+            lastKind = StreamKind.HLS
+            retry("识别到 HLS 清单", restartVideo = false)
+            return
+        }
         feedback.record {
             val causes = generateSequence(error.cause) { it.cause }.take(5).toList()
             val codecError = causes.filterIsInstance<MediaCodec.CodecException>().firstOrNull()?.diagnosticInfo

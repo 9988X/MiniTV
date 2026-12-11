@@ -27,13 +27,7 @@ object Sniffer {
      */
     fun sniffBytes(bytes: ByteArray?): StreamKind {
         if (bytes == null || bytes.size < 4) return StreamKind.UNKNOWN
-        // HLS: #EXTM3U
-        if (bytes.size >= 7 &&
-            bytes[0] == '#'.code.toByte() && bytes[1] == 'E'.code.toByte() &&
-            bytes[2] == 'X'.code.toByte() && bytes[3] == 'T'.code.toByte() &&
-            bytes[4] == 'M'.code.toByte() && bytes[5] == '3'.code.toByte() &&
-            bytes[6] == 'U'.code.toByte()
-        ) return StreamKind.HLS
+        if (isHlsHeader(bytes)) return StreamKind.HLS
         // TS: 同步字节 0x47 每 188 字节一次
         if (bytes.size >= 377 &&
             bytes[0] == 0x47.toByte() && bytes[188] == 0x47.toByte() && bytes[376] == 0x47.toByte()
@@ -57,5 +51,12 @@ object Sniffer {
             }
         }
         return StreamKind.UNKNOWN
+    }
+
+    internal fun isHlsHeader(bytes: ByteArray): Boolean {
+        val offset = if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() &&
+            bytes[2] == 0xBF.toByte()) 3 else 0
+        val tag = "#EXTM3U"
+        return bytes.size >= offset + tag.length && tag.indices.all { bytes[offset + it] == tag[it].code.toByte() }
     }
 }

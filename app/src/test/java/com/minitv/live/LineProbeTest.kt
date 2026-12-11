@@ -26,9 +26,15 @@ class LineProbeTest {
                     socket.soTimeout = 5000
                     val reader = socket.getInputStream().bufferedReader()
                     val path = reader.readLine().split(' ')[1]
-                    while (reader.readLine()?.isNotEmpty() == true) Unit
+                    val headers = generateSequence { reader.readLine()?.takeIf(String::isNotEmpty) }
+                        .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
                     if (path == "/fast") check(earlierHeaders.await(5, SECONDS))
-                    val status = if (path == "/error") "404 Not Found" else "200 OK"
+                    val status = when {
+                        path == "/error" -> "404 Not Found"
+                        path == "/fast" && (headers["user-agent"] != "AptvPlayer-UA" ||
+                            headers["referer"] != "https://example.test/fast") -> "403 Forbidden"
+                        else -> "200 OK"
+                    }
                     val output = socket.getOutputStream()
                     output.write("HTTP/1.1 $status\r\nContent-Length: 1\r\nConnection: close\r\n\r\n".toByteArray())
                     if (path != "/fast") earlierHeaders.countDown()
@@ -41,9 +47,9 @@ class LineProbeTest {
         val http = OkHttpClient()
         val input = InputScope()
         val done = CountDownLatch(1)
-        val lines = listOf("slow", "error", "fast").map {
-            ChannelLine("http://127.0.0.1:${server.localPort}/$it")
-        }
+        val base = "http://127.0.0.1:${server.localPort}"
+        val lines = listOf(ChannelLine("$base/slow"), ChannelLine("$base/error"),
+            ChannelLine("$base/fast", userAgent = "AptvPlayer-UA", referer = "https://example.test/fast"))
         var selected: ChannelLine? = null
         try {
             assertTrue(probeHttpLines(http, lines, input) {

@@ -34,7 +34,7 @@ class AddSourceDialog(
         val view = LayoutInflater.from(builder.context).inflate(R.layout.dialog_mobile_input, null)
         val et = view.findViewById<EditText>(R.id.etUrl).apply { hint = "https://example.com/list.m3u" }
         view.findViewById<TextView>(R.id.dialogInputDescription).apply {
-            text = "粘贴播放列表地址，或选择 M3U、M3U8、TXT 文件。"
+            text = "粘贴播放列表或单频道 HLS 地址，也可选择 M3U、M3U8、TXT 文件。"
             visibility = View.VISIBLE
         }
         val d = builder.setTitle("添加直播源")
@@ -52,7 +52,7 @@ class AddSourceDialog(
                 showMessage(msg, "请先填写列表地址")
                 return@setOnClickListener
             }
-            doImport(d, "正在拉取并解析列表…") { repo.import(url, force = true, cb = it) }
+            doImport(d, "正在读取直播源…") { repo.import(url, force = true, cb = it) }
         }
         d.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener {
             try {

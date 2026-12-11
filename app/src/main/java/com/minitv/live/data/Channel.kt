@@ -1,6 +1,15 @@
 package com.minitv.live.data
 
-data class ChannelLine(val url: String, val responseTimeMs: Int? = null)
+data class ChannelLine(
+    val url: String,
+    val responseTimeMs: Int? = null,
+    val userAgent: String? = null,
+    val referer: String? = null,
+    val isHls: Boolean = false
+) {
+    internal val playbackUserAgent: String get() = userAgent ?: Net.userAgent
+    internal val playbackReferer: String? get() = referer ?: Net.referer
+}
 
 /** 频道与它在列表中的所有线路。 */
 class Channel(

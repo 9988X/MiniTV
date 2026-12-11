@@ -44,6 +44,7 @@ internal class SourceFactory(context: Context, private val repo: Repo) : Closeab
             maxRequestsPerHost = maxRequests
         })
         .build()
+    private val httpDetectingHls = http.newBuilder().addInterceptor(HlsDetection).build()
 
     /**
      * PlayerEngine.release() 之后不会再有新请求。取消在途 Call、停掉 OkHttp 的调度线程，
@@ -59,18 +60,19 @@ internal class SourceFactory(context: Context, private val repo: Repo) : Closeab
         http.connectionPool.evictAll()
     }
 
-    private fun httpFactory(input: InputScope) = DataSource.Factory {
+    private fun httpFactory(line: ChannelLine, input: InputScope, detectHls: Boolean = false) = DataSource.Factory {
         var active: Call? = null
+        val client = if (detectHls) httpDetectingHls else http
         val factory = OkHttpDataSource.Factory { request ->
-            http.newCall(request).also { call ->
+            client.newCall(request).also { call ->
                 input.track(call, call::cancel)
                 active = call
             }
         }
-            .setUserAgent(Net.userAgent)
+            .setUserAgent(line.playbackUserAgent)
             .setDefaultRequestProperties(buildMap {
                 put("Accept", "*/*")
-                Net.referer?.let { put("Referer", it) }
+                line.playbackReferer?.let { put("Referer", it) }
             })
         val delegate = factory.createDataSource()
         object : DataSource by delegate {
@@ -89,7 +91,7 @@ internal class SourceFactory(context: Context, private val repo: Repo) : Closeab
         probeHttpLines(http, lines, input, onDone)
 
     fun build(
-        url: String,
+        line: ChannelLine,
         kind: StreamKind,
         id: String,
         input: InputScope,
@@ -99,6 +101,7 @@ internal class SourceFactory(context: Context, private val repo: Repo) : Closeab
         forceRtpTcp: Boolean,
         onRtspConnected: (String) -> Unit
     ): MediaSource {
+        val url = line.url
         val fast = rtspTs || kind == StreamKind.UDP
         val item = MediaItem.Builder()
             .setUri(url)
@@ -112,7 +115,7 @@ internal class SourceFactory(context: Context, private val repo: Repo) : Closeab
                     .build()
             ).build()
         return when (kind) {
-            StreamKind.HLS -> HlsMediaSource.Factory(httpFactory(input))
+            StreamKind.HLS -> HlsMediaSource.Factory(httpFactory(line, input))
                 .setAllowChunklessPreparation(true)
                 .setUseSessionKeys(false)
                 .createMediaSource(item)
@@ -134,13 +137,18 @@ internal class SourceFactory(context: Context, private val repo: Repo) : Closeab
             }, socketLive = true).createMediaSource(item)
 
             StreamKind.TS, StreamKind.FLV, StreamKind.MP4, StreamKind.UNKNOWN ->
-                progressive(DefaultDataSource.Factory(appContext, httpFactory(input))).createMediaSource(item)
+                progressive(
+                    DefaultDataSource.Factory(appContext, httpFactory(line, input, kind == StreamKind.UNKNOWN)),
+                    detectHls = kind == StreamKind.UNKNOWN
+                ).createMediaSource(item)
 
             StreamKind.RTMP -> throw IllegalArgumentException("暂不支持 RTMP 直播源")
         }
     }
 
-    private fun progressive(factory: DataSource.Factory, socketLive: Boolean = false): ProgressiveMediaSource.Factory {
+    private fun progressive(
+        factory: DataSource.Factory, socketLive: Boolean = false, detectHls: Boolean = false
+    ): ProgressiveMediaSource.Factory {
         val extractors = DefaultExtractorsFactory()
             .setTsExtractorMode(TsExtractor.MODE_MULTI_PMT)
             .setConstantBitrateSeekingEnabled(true)
@@ -148,7 +156,13 @@ internal class SourceFactory(context: Context, private val repo: Repo) : Closeab
             .setTsExtractorTimestampSearchBytes(128 * 1024)
         return ProgressiveMediaSource.Factory(factory, extractors).apply {
             if (socketLive) setLoadErrorHandlingPolicy(SocketLiveErrors)
+            else if (detectHls) setLoadErrorHandlingPolicy(ProgressiveErrors)
         }
+    }
+
+    private object ProgressiveErrors : DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+            if (loadErrorInfo.exception.causedByHlsStream()) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
     }
 
     /** RTSP 的兼容链路和断流重连由 PlayerEngine 统一接管。 */

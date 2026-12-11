@@ -678,14 +678,14 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     private fun playLine(ch: Channel, line: ChannelLine) {
         lineIndex = ch.lines.indexOf(line)
         val number = lineIndex + 1
-        val kind = Sniffer.guessFromUrl(line.url)
+        val kind = if (line.isHls) StreamKind.HLS else Sniffer.guessFromUrl(line.url)
         currentKind = kind
         setStatus(null)
         armFirstFrameTimeout()
         val waitMs = SystemClock.elapsedRealtime() - tuneRequestedAt
         feedback.record { "开始播放 频道=${ch.num} 线路=$number/${ch.lines.size} 协议=$kind 距操作=${waitMs}ms" }
         Log.i("MinitvZap", "tune channel=${ch.num} line=$number/${ch.lines.size} intent=${waitMs}ms")
-        engine.start(line.url, kind)
+        engine.start(line, kind)
 
         // 播放信息开着时换台：面板不收起，数字直接换成新台的
         if (info.visible) {
@@ -723,6 +723,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     // ------------------------------------------------------------ 回调
 
     override fun onFirstFrame(elapsedMs: Long) {
+        currentKind = engine.streamKind
         remainingLines.clear()
         firstFrame = true
         stopWaitingForFirstFrame()
@@ -1228,7 +1229,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         val showStatusActions = empty || (!isPortrait && statusHidesVideo && engine.videoFailure == null)
         statusHint?.apply {
             this.text = when {
-                empty -> "先添加一个 m3u / txt 播放源。"
+                empty -> "请先导入直播源。"
                 isTv && (currentChannel()?.lines?.size ?: 0) > 1 -> "按 ← / → 切换线路，或按 ↑ / ↓ 换台"
                 isTv -> "按 ↑ / ↓ 换台，或重试当前台"
                 else -> "上下滑动换台，或重试当前台"

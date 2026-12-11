@@ -88,7 +88,7 @@ background:#eef1f5;color:#111820;padding:10px 14px;border-radius:10px;pointer-ev
 <section id="live" aria-label="直播">
   <form id="sourceForm" class="card">
     <div class="field"><label for="newUrl">导入直播源</label>
-      <div class="add"><input id="newUrl" inputmode="url" spellcheck="false" autocapitalize="off" placeholder="M3U / M3U8 / TXT 列表地址" required>
+      <div class="add"><input id="newUrl" inputmode="url" spellcheck="false" autocapitalize="off" placeholder="播放列表或单频道 HLS 地址" required>
         <button class="primary">导入</button></div></div>
     <div class="field">
       <input id="sourceFile" type="file" accept=".m3u,.m3u8,.txt" hidden>

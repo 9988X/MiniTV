@@ -306,7 +306,7 @@ class SettingsPanel(
                 repo.autoRefreshSource = !repo.autoRefreshSource
                 buildPane(selected, keepScroll = true)
             }
-            row("导入直播源", "支持 M3U、M3U8、TXT 文件及播放列表地址", "＋ 添加") { onAddSource() }
+            row("导入直播源", "支持播放列表、单频道 HLS 地址及本地列表文件", "＋ 添加") { onAddSource() }
             row("删除直播源", null, if (repo.sources.isEmpty()) "暂无播放源" else "选择") {
                 pickSource(forDeletion = true)
             }

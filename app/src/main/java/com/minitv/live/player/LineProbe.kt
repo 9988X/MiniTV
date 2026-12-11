@@ -1,7 +1,6 @@
 package com.minitv.live.player
 
 import com.minitv.live.data.ChannelLine
-import com.minitv.live.data.Net
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -22,9 +21,9 @@ internal fun probeHttpLines(
         val url = line.url.toHttpUrlOrNull() ?: return@mapNotNull null
         val request = try {
             Request.Builder().url(url)
-                .header("User-Agent", Net.userAgent)
+                .header("User-Agent", line.playbackUserAgent)
                 .header("Accept", "*/*")
-                .apply { Net.referer?.let { header("Referer", it) } }
+                .apply { line.playbackReferer?.let { header("Referer", it) } }
                 .build()
         } catch (_: IllegalArgumentException) {
             return@mapNotNull null

@@ -234,7 +234,8 @@ class Repo(private val context: Context) {
     ): Boolean {
         // 手动切源会重新从磁盘读取源列表，丢弃切源之前发出的启动刷新。
         if (expectedActiveSource != null && activeSource !== expectedActiveSource) return false
-        val parsed = try { M3uParser.parse(text, 1) } catch (e: Exception) {
+        val remoteUrl = source.url.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val parsed = try { M3uParser.parse(text, sourceUrl = remoteUrl) } catch (e: Exception) {
             postImportResult(cb, false, "解析失败：${e.message}", 0)
             return false
         }
@@ -731,10 +732,13 @@ class Repo(private val context: Context) {
                         .append(clean(c.group)).append('\t')
                         .append(clean(c.logo ?: "")).append('\t')
                         .append(clean(c.tvgId ?: ""))
-                    // 老缓存只有前七列。追加首线路延迟和其余 URL、延迟对。
+                    // 空 URL 列让旧版跳过线路附加信息。
                     for ((i, line) in c.lines.withIndex()) {
                         if (i > 0) sb.append('\t').append(clean(line.url))
                         sb.append('\t').append(line.responseTimeMs?.toString().orEmpty())
+                        line.userAgent?.let { sb.append("\t\tUser-Agent:").append(clean(it)) }
+                        line.referer?.let { sb.append("\t\tReferer:").append(clean(it)) }
+                        if (line.isHls) sb.append("\t\tHLS")
                     }
                     sb.append('\n')
                     w.write(sb.toString())
@@ -758,10 +762,19 @@ class Repo(private val context: Context) {
                     val f = line.split('\t')
                     if (f.size < 7) continue
                     val id = f[0].toLongOrNull() ?: continue
-                    val lines = buildList {
+                    val lines = buildList<ChannelLine> {
                         add(ChannelLine(f[3], f.getOrNull(7)?.toIntOrNull()))
                         for (i in 8 until f.size step 2) {
-                            if (f[i].isNotEmpty()) add(ChannelLine(f[i], f.getOrNull(i + 1)?.toIntOrNull()))
+                            val url = f[i]
+                            val value = f.getOrNull(i + 1)
+                            when {
+                                url.isNotEmpty() -> add(ChannelLine(url, value?.toIntOrNull()))
+                                value?.startsWith("User-Agent:") == true ->
+                                    this[lastIndex] = last().copy(userAgent = value.substringAfter(':').ifEmpty { null })
+                                value?.startsWith("Referer:") == true ->
+                                    this[lastIndex] = last().copy(referer = value.substringAfter(':').ifEmpty { null })
+                                value == "HLS" -> this[lastIndex] = last().copy(isHls = true)
+                            }
                         }
                     }
                     out.add(
@@ -802,7 +815,7 @@ class Repo(private val context: Context) {
 
     private fun readSources(): List<Source> {
         activeSourceId = prefs.getLong("active_source", 0L)
-        tvgUrl = prefs.getString("tvg_url", null)
+        tvgUrl = M3uParser.firstGuideUrl(prefs.getString("tvg_url", null))
         val raw = prefs.getString("sources", null) ?: return emptyList()
         return try {
             val arr = JSONArray(raw)
@@ -818,7 +831,7 @@ class Repo(private val context: Context) {
                         lastModified = o.optString("lm", "").ifEmpty { null },
                         updatedAt = o.optLong("at", 0L),
                         count = o.optInt("count", 0),
-                        tvgUrl = o.optString("tvg", "").ifEmpty { null }
+                        tvgUrl = M3uParser.firstGuideUrl(o.optString("tvg", ""))
                     )
                 )
             }

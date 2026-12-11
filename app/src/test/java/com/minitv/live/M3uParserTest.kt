@@ -47,6 +47,102 @@ class M3uParserTest {
     }
 
     @Test
+    fun `APTV 同地址线路各自保留请求头 节目单取首个地址`() {
+        val parsed = M3uParser.parse("""
+            #EXTM3U x-tvg-url="https://epg.example/guide.xml.gz, https://epg.example/xml"
+            #EXT-X-APP APTV
+            #EXT-X-APTV-TYPE remote
+            #EXT-X-APTV-LATENCY: FALSE
+            #EXTINF:-1 tvg-id="CCTV5" tvg-name="CCTV5" group-title="央视IPV4" http-user-agent="iPhone" http-referer="https://example.test/first",CCTV5
+            http://example.test/live.php?id=CCTV5
+            #EXTINF:-1 tvg-name="CCTV5" http-user-agent="aliplayer" http-header="Referer=https://example.test/alternate?a=b",CCTV5
+            http://example.test/live.php?id=CCTV5
+            #EXTINF:-1 tvg-name="CCTV5" response-time="60ms" http-user-agent="iPhone" http-referer="https://example.test/first",CCTV5
+            http://example.test/live.php?id=CCTV5
+            #EXTINF:-1 group-title="历年春晚",春晚1983
+            https://example.test/1983.mp4
+        """.trimIndent(), sourceUrl = "https://example.test/aptv.m3u")
+
+        assertEquals("https://epg.example/guide.xml.gz", parsed.tvgUrl)
+        assertEquals(listOf(M3uParser.ALL, "央视IPV4", "历年春晚"), parsed.groups)
+        assertEquals("CCTV5", parsed.channels.first().tvgId)
+        assertEquals(listOf(
+            ChannelLine("http://example.test/live.php?id=CCTV5", 60, "iPhone", "https://example.test/first"),
+            ChannelLine("http://example.test/live.php?id=CCTV5", referer = "https://example.test/alternate?a=b", userAgent = "aliplayer")
+        ), parsed.channels.first().lines)
+        assertEquals(ChannelLine("https://example.test/1983.mp4"), parsed.channels.last().lines.single())
+    }
+
+    @Test(timeout = 5000)
+    fun `跳转到 HLS 清单时只导入原地址`() {
+        val manifest = """
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXT-X-TARGETDURATION:8
+            #EXTINF:7.2,
+            segment0.ts?key=current
+            #EXTINF:7.2,
+            https://cdn.example.test/live/segment1.ts
+        """.trimIndent().encodeToByteArray()
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 3000
+            val worker = Executors.newSingleThreadExecutor()
+            try {
+                val served = worker.submit {
+                    for (path in listOf("/tv/cwjd.php", "/live/playlist")) {
+                        server.accept().use { socket ->
+                            socket.soTimeout = 3000
+                            val reader = socket.getInputStream().bufferedReader()
+                            assertEquals(path, reader.readLine().split(' ')[1])
+                            while (reader.readLine()?.isNotEmpty() == true) Unit
+                            val response = if (path.endsWith(".php")) {
+                                "HTTP/1.1 302 Found\r\nLocation: ../live/playlist\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encodeToByteArray()
+                            } else {
+                                ("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\n" +
+                                    "Content-Length: ${manifest.size}\r\nConnection: close\r\n\r\n").encodeToByteArray() + manifest
+                            }
+                            socket.getOutputStream().write(response)
+                        }
+                    }
+                }
+                val original = "http://127.0.0.1:${server.localPort}/tv/cwjd.php"
+                val downloaded = Net.fetchText(original)
+                assertNull(downloaded.error)
+                val channel = M3uParser.parse(checkNotNull(downloaded.body), sourceUrl = original).channels.single()
+                assertEquals("cwjd", channel.name)
+                assertEquals(M3uParser.stableId(original), channel.id)
+                assertEquals(ChannelLine(original, isHls = true), channel.lines.single())
+                served.get(1, TimeUnit.SECONDS)
+            } finally {
+                worker.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun `HLS 主清单中的变体属于一个频道`() {
+        val original = "https://example.test/master.m3u8"
+        val parsed = M3uParser.parse("""
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=800000
+            https://example.test/480p.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1600000
+            https://example.test/720p.m3u8
+        """.trimIndent(), sourceUrl = original)
+        assertEquals(ChannelLine(original, isHls = true), parsed.channels.single().lines.single())
+        assertTrue(M3uParser.parse("<html>保存失败</html>", sourceUrl = original).channels.isEmpty())
+    }
+
+    @Test
+    fun `节目单 URL 的查询参数可以包含逗号`() {
+        assertEquals("https://example.test/guide.xml?ids=a,b", M3uParser.firstGuideUrl(
+            "https://example.test/guide.xml?ids=a,b,https://backup.test/guide.xml"
+        ))
+        assertEquals("https://backup.test/guide.xml", M3uParser.firstGuideUrl("file:///invalid,https://backup.test/guide.xml"))
+        assertEquals("file:///guide.xml", M3uParser.firstGuideUrl("file:///guide.xml"))
+    }
+
+    @Test
     fun `引号里的逗号不当作标题分隔`() {
         val text = """
             #EXTM3U

@@ -101,6 +101,20 @@ class Repo(private val context: Context) {
         loadFromDisk()
     }
 
+    fun loadWithSourceRefresh(onLoaded: () -> Unit) {
+        io.execute {
+            val source = synchronized(this) {
+                loadFromDisk()
+                activeSource
+            }
+            if (source != null && source.url.isNotEmpty()) {
+                importSource(source, force = channels.isEmpty(), cb = null, onlyIfActive = true)
+            }
+            loadEpgFromDisk()
+            post(onLoaded)
+        }
+    }
+
     // ---------------------------------------------------------------- 导入
 
     fun interface ImportCallback {
@@ -113,43 +127,47 @@ class Repo(private val context: Context) {
      */
     fun import(url: String, name: String? = null, force: Boolean = false, cb: ImportCallback) {
         io.execute {
-            val existing = sources.firstOrNull { it.url == url }
-            if (existing?.isDocument == true) {
-                importDocument(Uri.parse(url), existing, persistAccess = false, cb)
-                return@execute
-            }
-            val etag = if (force) null else existing?.etag
-            val lm = if (force) null else existing?.lastModified
-
-            val res = Net.fetchText(url, etag, lm)
-            if (res.error != null) {
-                // 网络失败但本地有缓存，直接用缓存，别让用户看不到台
-                if (existing != null && listFile(existing.id).exists()) {
-                    post { cb.onDone(true, "网络不可用，使用上次缓存", existing.count) }
-                    reloadInternal(existing.id)
-                } else {
-                    post { cb.onDone(false, "拉取失败：${res.error}", 0) }
-                }
-                return@execute
-            }
-            if (res.notModified && existing != null) {
-                post { cb.onDone(true, "已是最新（未下载）", existing.count) }
-                return@execute
-            }
-            val text = res.body ?: run {
-                post { cb.onDone(false, "内容为空", 0) }
-                return@execute
-            }
-            val source = Source(
-                id = existing?.id ?: 0L,
-                name = name ?: existing?.name ?: deriveName(url),
-                url = url,
-                etag = res.etag,
-                lastModified = res.lastModified,
-                tvgUrl = existing?.tvgUrl
-            )
-            savePlaylist(text, source, cb)
+            val source = sources.firstOrNull { it.url == url }
+                ?: Source(id = 0L, name = name ?: deriveName(url), url = url)
+            importSource(source, force, cb, name = name)
         }
+    }
+
+    private fun importSource(
+        source: Source,
+        force: Boolean,
+        cb: ImportCallback?,
+        name: String? = null,
+        onlyIfActive: Boolean = false
+    ) {
+        val expectedActiveSource = source.takeIf { onlyIfActive }
+        if (source.id != 0L && source.isDocument) {
+            importDocument(Uri.parse(source.url), source, persistAccess = false, cb, expectedActiveSource)
+            return
+        }
+        val etag = if (force) null else source.etag
+        val lm = if (force) null else source.lastModified
+        val res = Net.fetchText(source.url, etag, lm)
+        if (res.error != null) {
+            // 启动刷新前已读好当前源的缓存，失败时直接沿用。
+            if (!onlyIfActive && source.id != 0L && listFile(source.id).exists()) {
+                postImportResult(cb, true, "网络不可用，使用上次缓存", source.count)
+                reloadInternal(source.id)
+            } else {
+                postImportResult(cb, false, "拉取失败：${res.error}", 0)
+            }
+            return
+        }
+        if (res.notModified && source.id != 0L) {
+            postImportResult(cb, true, "已是最新（未下载）", source.count)
+            return
+        }
+        val text = res.body ?: run {
+            postImportResult(cb, false, "内容为空", 0)
+            return
+        }
+        val updated = source.copy(name = name ?: source.name, etag = res.etag, lastModified = res.lastModified)
+        savePlaylist(text, updated, cb, expectedActiveSource)
     }
 
     fun importDocument(uri: Uri, cb: ImportCallback) {
@@ -165,23 +183,29 @@ class Repo(private val context: Context) {
         }
     }
 
-    private fun importDocument(uri: Uri, existing: Source?, persistAccess: Boolean, cb: ImportCallback) {
+    private fun importDocument(
+        uri: Uri,
+        existing: Source?,
+        persistAccess: Boolean,
+        cb: ImportCallback?,
+        expectedActiveSource: Source? = null
+    ) {
         val resolver = context.contentResolver
         val text = try {
             resolver.openInputStream(uri)?.let { Net.readPlaylistText(it) }
                 ?: throw FileNotFoundException()
         } catch (_: FileNotFoundException) {
-            post { cb.onDone(false, "找不到原文件，请重新选择文件导入", 0) }
+            postImportResult(cb, false, "找不到原文件，请重新选择文件导入", 0)
             return
         } catch (e: SecurityException) {
-            post { cb.onDone(false, "无法访问原文件，请重新选择文件导入", 0) }
+            postImportResult(cb, false, "无法访问原文件，请重新选择文件导入", 0)
             return
         } catch (e: Exception) {
-            post { cb.onDone(false, "读取文件失败：${e.message ?: "文件不可用"}", 0) }
+            postImportResult(cb, false, "读取文件失败：${e.message ?: "文件不可用"}", 0)
             return
         }
         val source = Source(existing?.id ?: 0L, existing?.name ?: documentName(uri), uri.toString())
-        if (savePlaylist(text, source, cb) && persistAccess) {
+        if (savePlaylist(text, source, cb, expectedActiveSource) && persistAccess) {
             try {
                 resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: SecurityException) {
@@ -202,27 +226,38 @@ class Repo(private val context: Context) {
     }
 
     @Synchronized
-    private fun savePlaylist(text: String, source: Source, cb: ImportCallback): Boolean {
+    private fun savePlaylist(
+        text: String,
+        source: Source,
+        cb: ImportCallback?,
+        expectedActiveSource: Source? = null
+    ): Boolean {
+        // 手动切源会重新从磁盘读取源列表，丢弃切源之前发出的启动刷新。
+        if (expectedActiveSource != null && activeSource !== expectedActiveSource) return false
         val parsed = try { M3uParser.parse(text, 1) } catch (e: Exception) {
-            post { cb.onDone(false, "解析失败：${e.message}", 0) }
+            postImportResult(cb, false, "解析失败：${e.message}", 0)
             return false
         }
         val count = parsed.channels.size
         if (count == 0) {
-            post { cb.onDone(false, "没有解析到频道，请确认是 M3U、M3U8 或 TXT 播放列表", 0) }
+            postImportResult(cb, false, "没有解析到频道，请确认是 M3U、M3U8 或 TXT 播放列表", 0)
             return false
         }
 
         val now = System.currentTimeMillis()
         val id = if (source.id != 0L) source.id else maxOf(now, (sources.maxOfOrNull { it.id } ?: 0L) + 1)
         if (!writeChannels(listFile(id), parsed.channels)) {
-            post { cb.onDone(false, "无法保存播放列表，请检查剩余存储空间", 0) }
+            postImportResult(cb, false, "无法保存播放列表，请检查剩余存储空间", 0)
             return false
         }
 
         val previousEpgUrl = epgUrl
         val src = source.copy(id = id, updatedAt = now, count = count, tvgUrl = parsed.tvgUrl ?: source.tvgUrl)
-        sources = sources.filterNot { it.id == id } + src
+        sources = if (expectedActiveSource != null) {
+            sources.map { if (it.id == id) src else it }
+        } else {
+            sources.filterNot { it.id == id } + src
+        }
         activeSourceId = id
         val edit = prefs.edit().putString("sources", encodeSources(sources)).putLong("active_source", id)
         if (!src.isLocalFile && parsed.tvgUrl != null) {
@@ -239,8 +274,12 @@ class Repo(private val context: Context) {
 
         replaceChannels(parsed.channels)
         groups = parsed.groups
-        post { cb.onDone(true, "导入 $count 个频道", count) }
+        postImportResult(cb, true, "导入 $count 个频道", count)
         return true
+    }
+
+    private fun postImportResult(cb: ImportCallback?, ok: Boolean, msg: String, count: Int) {
+        if (cb != null) post { cb.onDone(ok, msg, count) }
     }
 
     fun removeSource(id: Long, cb: () -> Unit = {}) {
@@ -591,6 +630,10 @@ class Repo(private val context: Context) {
     }
 
     // ---------------------------------------------------------------- 设置项
+
+    var autoRefreshSource: Boolean
+        get() = prefs.getBoolean("auto_refresh_source", false)
+        set(v) = prefs.edit().putBoolean("auto_refresh_source", v).apply()
 
     var themeColor: ThemeColor
         get() = ThemeColor.fromId(prefs.getString("theme_color", null)) ?: ThemeColor.DEFAULT

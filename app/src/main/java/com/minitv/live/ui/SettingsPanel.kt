@@ -302,6 +302,10 @@ class SettingsPanel(
                 val detail = if (src?.isDocument == true) "重新读取原文件" else "重新拉取并解析播放列表"
                 row("刷新直播源", detail, if (sourceRefreshing) "正在更新…" else "立即刷新") { refreshSource() }
             }
+            toggle("自动刷新直播源", "启动时刷新当前源，失败时沿用已保存的频道", repo.autoRefreshSource) {
+                repo.autoRefreshSource = !repo.autoRefreshSource
+                buildPane(selected, keepScroll = true)
+            }
             row("导入直播源", "支持 M3U、M3U8、TXT 文件及播放列表地址", "＋ 添加") { onAddSource() }
             row("删除直播源", null, if (repo.sources.isEmpty()) "暂无播放源" else "选择") {
                 pickSource(forDeletion = true)

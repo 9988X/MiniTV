@@ -57,7 +57,7 @@ object Net {
         readTimeout: Int = READ_TIMEOUT,
         maxBytes: Int = MAX_PLAYLIST_BYTES
     ): Result {
-        val r = fetchBytes(url, etag, lastModified, connectTimeout, readTimeout, maxBytes)
+        val r = fetchBytes(url, etag, lastModified, connectTimeout, readTimeout, maxBytes, requireComplete = true)
         if (r.body == null) {
             return Result(null, r.etag, r.lastModified, r.notModified, r.error)
         }
@@ -77,12 +77,13 @@ object Net {
         lastModified: String? = null,
         connectTimeout: Int = CONNECT_TIMEOUT,
         readTimeout: Int = READ_TIMEOUT,
-        maxBytes: Int = MAX_PLAYLIST_BYTES
+        maxBytes: Int = MAX_PLAYLIST_BYTES,
+        requireComplete: Boolean = false
     ): BytesResult {
         var conn: HttpURLConnection? = null
         try {
             if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                return fetchLocalBytes(url, maxBytes)
+                return fetchLocalBytes(url, maxBytes, requireComplete)
             }
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -104,12 +105,25 @@ object Net {
             if (code !in 200..299) {
                 return BytesResult(null, null, null, false, "HTTP $code", null)
             }
-            val enc = conn.contentEncoding?.lowercase()
-            var stream: InputStream = conn.inputStream
-            if (enc != null && enc.contains("gzip")) stream = GZIPInputStream(stream)
-            var bytes = readAll(stream, maxBytes)
+            if (requireComplete && code == HttpURLConnection.HTTP_PARTIAL) {
+                return BytesResult(null, null, null, false, "播放列表下载不完整", null)
+            }
+            val gzip = conn.contentEncoding?.contains("gzip", ignoreCase = true) == true
+            var bytes = conn.inputStream.use { input ->
+                val stream = if (gzip) GZIPInputStream(input) else input
+                readAll(stream, maxBytes, rejectOverflow = requireComplete)
+            }
+            val contentLength = conn.getHeaderField("Content-Length")?.toLongOrNull()
+            if (requireComplete && !gzip && contentLength != null && contentLength != bytes.size.toLong()) {
+                return BytesResult(null, null, null, false, "播放列表下载不完整", null)
+            }
             if (isGzip(bytes)) {
-                bytes = try { readAll(GZIPInputStream(bytes.inputStream()), maxBytes) } catch (e: Exception) { bytes }
+                bytes = try {
+                    readAll(GZIPInputStream(bytes.inputStream()), maxBytes, rejectOverflow = requireComplete)
+                } catch (e: Exception) {
+                    if (requireComplete) throw e
+                    bytes
+                }
             }
             return BytesResult(
                 bytes,
@@ -160,14 +174,14 @@ object Net {
     }
 
     /** 本地文件（file://）：U 盘 / 内置存储里的播放列表、节目单。 */
-    private fun fetchLocalBytes(url: String, maxBytes: Int): BytesResult {
+    private fun fetchLocalBytes(url: String, maxBytes: Int, requireComplete: Boolean): BytesResult {
         return try {
             val file = java.io.File(java.net.URI(url))
             if (!file.exists()) return BytesResult(null, null, null, false, "文件不存在", null)
             if (file.length() > maxBytes) return BytesResult(null, null, null, false, "文件过大", null)
-            var bytes = file.readBytes()
+            var bytes = readAll(file.inputStream(), maxBytes, rejectOverflow = true)
             if (isGzip(bytes)) {
-                bytes = readAll(GZIPInputStream(bytes.inputStream()), maxBytes)
+                bytes = readAll(GZIPInputStream(bytes.inputStream()), maxBytes, rejectOverflow = requireComplete)
             }
             BytesResult(bytes, null, null, false, null, null)
         } catch (e: Exception) {

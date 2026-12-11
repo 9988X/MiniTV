@@ -5,11 +5,16 @@ import com.minitv.live.data.M3uParser
 import com.minitv.live.data.Net
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.charset.Charset
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * 解析器是整条链路的第一环，也是最容易在真实源上翻车的一环
@@ -222,6 +227,36 @@ class M3uParserTest {
         assertEquals("央视", channel.group)
         assertThrows(IOException::class.java) {
             Net.readPlaylistText(bytes.inputStream(), maxBytes = bytes.size - 1)
+        }
+    }
+
+    @Test(timeout = 5000)
+    fun `网络列表超过大小限制时拒绝可解析的前半部分`() {
+        val body = ("CCTV-1,http://a/1\n" + "#".repeat(32 * 1024)).toByteArray()
+        val headers = "HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 3000
+            val io = Executors.newSingleThreadExecutor()
+            try {
+                val replies = io.submit {
+                    repeat(2) {
+                        server.accept().use { socket ->
+                            socket.soTimeout = 3000
+                            val reader = socket.getInputStream().bufferedReader()
+                            while (!reader.readLine().isNullOrEmpty()) Unit
+                            socket.getOutputStream().write(headers.toByteArray() + body)
+                        }
+                    }
+                }
+                val url = "http://127.0.0.1:${server.localPort}/playlist"
+                val tooLarge = Net.fetchText(url, maxBytes = 32 * 1024)
+                assertNull(tooLarge.body)
+                assertNotNull(tooLarge.error)
+                assertEquals(body.decodeToString(), Net.fetchText(url, maxBytes = body.size).body)
+                replies.get(1, TimeUnit.SECONDS)
+            } finally {
+                io.shutdownNow()
+            }
         }
     }
 }

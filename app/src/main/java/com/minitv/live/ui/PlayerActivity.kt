@@ -124,6 +124,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
 
     private var osdVisible = false
     private var started = false
+    private var dataLoadGeneration = 0
     private var foreground = false
     private var reviewingInterruptedFeedback = false
     private var firstFrame = false
@@ -533,16 +534,19 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     // ------------------------------------------------------------ 数据
 
     private fun loadData(first: Boolean) {
+        val generation = ++dataLoadGeneration
+        val refreshSource = first && repo.autoRefreshSource
         Thread {
             val interrupted = first && feedback.recoverInterrupted()
-            val has = repo.loadFromDisk()
-            // 节目单和频道一起就位：首帧出来时 OSD 上的「正在播」就有内容
-            repo.loadEpgFromDisk()
-            main.post {
-                if (isDestroyed || isFinishing) return@post
+            val onLoaded: () -> Unit = loaded@{
+                if (isDestroyed || isFinishing) return@loaded
                 if (interrupted) reviewingInterruptedFeedback = true
+                if (generation != dataLoadGeneration) {
+                    if (interrupted) showInterruptedFeedback()
+                    return@loaded
+                }
                 clearTuneIntent()
-                channels = if (has) repo.channels else emptyList()
+                channels = repo.channels
                 if (channels.isEmpty()) {
                     engine.stop()
                     firstFrame = false
@@ -568,8 +572,17 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
                 }
                 if (interrupted) showInterruptedFeedback()
                 if (!first) drawer.refresh()
+                if (refreshSource) settings.refresh()
                 // 缓存过期（或今天已经播完）才真的联网；没过期这里一次请求都不发
                 repo.ensureEpg { ok, msg -> if (!ok) Log.i("MinitvEpg", msg) }
+            }
+            if (refreshSource) {
+                repo.loadWithSourceRefresh(onLoaded)
+            } else {
+                repo.loadFromDisk()
+                // 节目单和频道一起就位：首帧出来时 OSD 上的「正在播」就有内容
+                repo.loadEpgFromDisk()
+                main.post(onLoaded)
             }
         }.apply {
             name = "minitv-load"
@@ -1523,6 +1536,8 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
             else if (channels.isNotEmpty()) playCurrent()
             else if (!isPortrait && autoSettings && !settings.visible) openSettingsForNoSource()
             settings.resumeWeb()
+            // 启动时由 loadData 检查，回前台时再看节目单是否已过期。
+            repo.ensureEpg()
         }
         started = true
         // 恢复已打开的播放信息面板的刷新。
@@ -1532,8 +1547,6 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
             main.postDelayed(infoTick, 1000)
         }
         drawer.resume()
-        // 从后台回来顺手看一眼节目单是不是过期了（比如跨了一天）
-        repo.ensureEpg()
     }
 
     override fun onStop() {

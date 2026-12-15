@@ -30,6 +30,14 @@ Windows 版采用原生 C++ 和 Win32，单文件 EXE 约 1 MB，下载即可运
 - **Android** 支持 RTSP，包括运营商的 RTSP/TCP MPEG-TS。视频通过 MediaCodec 硬件解码，4K 播放取决于设备对编码、位深和帧率的支持。
 - **Windows** 支持通过 RTSP/TCP 交错传输 MPEG-TS（MP2T），使用 Windows Media Foundation 解码。支持的视频编码和硬件解码能力取决于系统组件与显卡驱动。
 
+## Android TV 推广视频
+
+这支 40 秒的 [Android TV 专题视频](promo/MiniTV-Android-Bilibili.mp4) 展示 MiniTV 的轻量安装包、遥控器选台、快速换台和设备硬件解码能力检测。
+
+![MiniTV Android TV 专题视频封面](promo/MiniTV-Android-Bilibili-cover.jpg)
+
+片中测试数字来自指定版本和 MuMu 模拟器配置。MiniTV 1.5.0 Android 安装包为 1.84 MB。在 MuMu 6.8.14 Android 15、2 核 CPU 和 2 GB 内存配置下，两个高清频道交替切换 12 次，按键到首帧耗时中位数为 236 ms。4K 演示片段由 HEVC 50 fps 在本机转码为 H.264 25 fps 后播放，在 MuMu 4 核 CPU、2 GB 内存、720p 输出的配置下连续回放 3 分 25 秒，播放信息显示累计丢帧 7 帧。实际电视播放原生 4K 直播流的能力取决于设备支持的硬件解码编码格式、位深和帧率，具体效果需在目标电视上验证。
+
 ## Android 界面预览
 
 ### 横屏

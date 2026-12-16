@@ -636,6 +636,27 @@ class Repo(private val context: Context) {
         get() = prefs.getBoolean("auto_refresh_source", false)
         set(v) = prefs.edit().putBoolean("auto_refresh_source", v).apply()
 
+    var showAllChannels: Boolean
+        get() = prefs.getBoolean("show_all_channels", true)
+        set(v) = prefs.edit().putBoolean("show_all_channels", v).apply()
+
+    var showFavoriteChannels: Boolean
+        get() = prefs.getBoolean("show_favorite_channels", true)
+        set(v) = prefs.edit().putBoolean("show_favorite_channels", v).apply()
+
+    var showRecentChannels: Boolean
+        get() = prefs.getBoolean("show_recent_channels", true)
+        set(v) = prefs.edit().putBoolean("show_recent_channels", v).apply()
+
+    var channelRetryCount: Int
+        get() = prefs.getInt("channel_retry_count", DEFAULT_CHANNEL_RETRY_COUNT)
+            .takeIf { it in CHANNEL_RETRY_COUNTS } ?: DEFAULT_CHANNEL_RETRY_COUNT
+        set(value) {
+            if (value in CHANNEL_RETRY_COUNTS) {
+                prefs.edit().putInt("channel_retry_count", value).apply()
+            }
+        }
+
     var themeColor: ThemeColor
         get() = ThemeColor.fromId(prefs.getString("theme_color", null)) ?: ThemeColor.DEFAULT
         set(v) = prefs.edit().putString("theme_color", v.id).apply()
@@ -860,5 +881,8 @@ class Repo(private val context: Context) {
 
         /** 直播缓冲固定值（秒）：起播前先攒够这么多，画面即落后实况这么久 */
         const val BUFFER_SEC = 2f
+
+        private val CHANNEL_RETRY_COUNTS = setOf(3, 6, 9)
+        private const val DEFAULT_CHANNEL_RETRY_COUNT = 3
     }
 }

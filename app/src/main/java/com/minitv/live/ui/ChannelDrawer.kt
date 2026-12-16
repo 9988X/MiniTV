@@ -126,11 +126,7 @@ class ChannelDrawer(
         val offset = channelsLayout.findViewByPosition(first)?.top ?: 0
         val keepId = filtered.getOrNull(if (first == RecyclerView.NO_POSITION) anchor else first)?.id ?: currentId
         val keep = selectedGroup
-        buildRows()
-        if (keep != null) {
-            val i = rows.indexOfFirst { it.label == keep }
-            if (i >= 0) selected = i
-        }
+        buildRows(keep)
         applyFilter(keepId)
         if (first != RecyclerView.NO_POSITION && filtered.isNotEmpty()) {
             channelsLayout.scrollToPositionWithOffset(anchor, offset)
@@ -140,14 +136,18 @@ class ChannelDrawer(
     fun open(group: String? = null) {
         if (opened) return
         opened = true
-        buildRows()
-        if (group != null) selected = rows.indexOfFirst { it.label == group }.coerceAtLeast(0)
+        buildRows(group ?: selectedGroup)
         if (selected !in rows.indices) selected = 0
         applyFilter(currentId)
 
-        // 当前频道不在所选分组里，就退回「全部」：否则打开抽屉找不到自己在看什么
-        if (group == null && currentId > 0 && filtered.none { it.id == currentId } && selected != 0) {
-            selected = 0
+        // 当前频道不在所选分组里，就退回「全部」或当前频道所属分组
+        val currentGroup = repo.channels.firstOrNull { it.id == currentId }?.group
+        val fallback = rows.indexOfFirst { it.kind == KIND_ALL }.takeIf { it >= 0 }
+            ?: rows.indexOfFirst { it.kind == KIND_NORMAL && it.label == currentGroup }.takeIf { it >= 0 }
+            ?: rows.indexOfFirst { it.kind == KIND_NORMAL }.takeIf { it >= 0 }
+            ?: 0
+        if (group == null && currentId > 0 && filtered.none { it.id == currentId }) {
+            selected = fallback
             applyFilter(currentId)
         }
 
@@ -295,14 +295,18 @@ class ChannelDrawer(
 
     // ------------------------------------------------------------ 数据
 
-    private fun buildRows() {
+    private fun buildRows(keepGroup: String? = selectedGroup) {
         rows.clear()
-        rows.add(Row("全部", KIND_ALL))
-        rows.add(Row("收藏", KIND_FAV))
-        rows.add(Row("最近", KIND_HISTORY))
+        if (repo.showAllChannels) rows.add(Row("全部", KIND_ALL))
+        if (repo.showFavoriteChannels) rows.add(Row("收藏", KIND_FAV))
+        if (repo.showRecentChannels) rows.add(Row("最近", KIND_HISTORY))
         for (group in repo.groups) {
             if (group != M3uParser.ALL) rows.add(Row(group, KIND_NORMAL))
         }
+        selected = rows.indexOfFirst { it.label == keepGroup }
+            .takeIf { it >= 0 }
+            ?: rows.indexOfFirst { it.kind == KIND_ALL }.takeIf { it >= 0 }
+            ?: 0
         groupAdapter.notifyDataSetChanged()
     }
 

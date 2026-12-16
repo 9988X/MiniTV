@@ -519,9 +519,55 @@ class SettingsPanel(
                 onChanged()
                 buildPane(selected, keepScroll = true)
             }
+            row("频道重试", "当前频道的所有线路失败后自动重试", "${repo.channelRetryCount} 次") {
+                pickChannelRetryCount()
+            }
             // 直播缓冲不再暴露成设置项：源能推多少前瞻基本是固定的，实测调到 1.5–3 秒
             // 用户也几乎分辨不出差别，统一按 Repo.BUFFER_SEC 走。
         }
+        title("频道列表")
+        card {
+            toggle("显示全部", null, repo.showAllChannels) {
+                repo.showAllChannels = !repo.showAllChannels
+                buildPane(selected, keepScroll = true)
+            }
+            toggle("显示收藏", null, repo.showFavoriteChannels) {
+                repo.showFavoriteChannels = !repo.showFavoriteChannels
+                buildPane(selected, keepScroll = true)
+            }
+            toggle("显示最近", null, repo.showRecentChannels) {
+                repo.showRecentChannels = !repo.showRecentChannels
+                buildPane(selected, keepScroll = true)
+            }
+        }
+    }
+
+    private fun pickChannelRetryCount() {
+        val choices = listOf(3, 6, 9)
+        val builder = activity.settingsDialog()
+        val adapter = object : ArrayAdapter<String>(
+            builder.context, android.R.layout.simple_list_item_single_choice, choices.map { "$it 次" }
+        ) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val item = super.getView(position, convertView, parent) as CheckedTextView
+                if (isTv) {
+                    if (convertView == null) item.setTvFocusBackground(accent, state = tvSelectedState)
+                    item.setTextColor(item.tvFocusColors(color(R.color.text), state = tvSelectedState))
+                    item.checkMarkTintList = item.tvFocusColors(accent, state = tvSelectedState)
+                } else {
+                    item.checkMarkTintList = ColorStateList.valueOf(accent)
+                }
+                return item
+            }
+        }
+        builder.setTitle("频道重试次数")
+            .setSingleChoiceItems(adapter, choices.indexOf(repo.channelRetryCount)) { dialog, which ->
+                repo.channelRetryCount = choices[which]
+                dialog.dismiss()
+                buildPane(selected, keepScroll = true)
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .showSettingsDialog(activity)
     }
 
     private fun pickThemeColor() {

@@ -155,6 +155,17 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     private val hideOsd = Runnable { setOsd(false) }
     private val hideDigits = Runnable { digitHud.visibility = View.GONE }
     private val hideToast = Runnable { tvToast.visibility = View.GONE }
+    private var channelRetryAttempts = 0
+    private var pendingRetryChannelId: Long? = null
+    private val channelRetry = Runnable {
+        val channelId = pendingRetryChannelId ?: return@Runnable
+        if (!foreground || currentChannel()?.id != channelId) {
+            pendingRetryChannelId = null
+            return@Runnable
+        }
+        pendingRetryChannelId = null
+        playCurrent(preserveRetryCount = true)
+    }
     private val firstFrameTimeout = Runnable {
         feedback.record { "首帧超时 频道=${currentChannel()?.num} 协议=$currentKind" }
         engine.stop()
@@ -647,8 +658,12 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
         drawer.setNowChannel(ch)
     }
 
-    private fun playCurrent(requestedAt: Long = SystemClock.elapsedRealtime()) {
+    private fun playCurrent(
+        requestedAt: Long = SystemClock.elapsedRealtime(),
+        preserveRetryCount: Boolean = false
+    ) {
         if (!foreground || reviewingInterruptedFeedback) return
+        if (!preserveRetryCount) resetChannelRetry()
         val ch = currentChannel() ?: run {
             showEmptyState()
             return
@@ -698,6 +713,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     private fun switchLine(delta: Int) {
         val ch = currentChannel() ?: return
         if (!foreground) return
+        resetChannelRetry()
         clearTuneIntent()
         freezeCurrentFrame()
         remainingLines.clear()
@@ -725,6 +741,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     override fun onFirstFrame(elapsedMs: Long) {
         currentKind = engine.streamKind
         remainingLines.clear()
+        channelRetryAttempts = 0
         firstFrame = true
         stopWaitingForFirstFrame()
         setStatus(null)
@@ -756,12 +773,32 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
             playLine(ch, remainingLines.removeFirst())
             return
         }
+        val retryLimit = repo.channelRetryCount
+        if (foreground && ch != null && channelRetryAttempts < retryLimit) {
+            channelRetryAttempts++
+            pendingRetryChannelId = ch.id
+            feedback.record {
+                "频道播放失败，安排重试=" + channelRetryAttempts + "/" + retryLimit + " 频道=" + ch.num
+            }
+            stopWaitingForFirstFrame()
+            videoLoading.visibility = View.VISIBLE
+            setStatus("频道播放失败，正在重试（" + channelRetryAttempts + "/" + retryLimit + "）")
+            main.removeCallbacks(channelRetry)
+            main.postDelayed(channelRetry, 1000L)
+            return
+        }
         feedback.record { "显示播放错误 频道=${currentChannel()?.num} 协议=$currentKind" }
         firstFrame = false
         stopWaitingForFirstFrame()
         clearFrozen()
         setStatus(message, hideVideo = true)
         updateMeta()
+    }
+
+    private fun resetChannelRetry() {
+        main.removeCallbacks(channelRetry)
+        pendingRetryChannelId = null
+        channelRetryAttempts = 0
     }
 
     override fun onVideoOutputRestart() {
@@ -1553,6 +1590,7 @@ class PlayerActivity : Activity(), PlayerEngine.Callback {
     override fun onStop() {
         super.onStop()
         foreground = false
+        resetChannelRetry()
         if (!isFinishing) feedback.background()
         feedback.record { "离开播放前台" }
         clearTuneIntent()
